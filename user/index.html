@@ -841,8 +841,8 @@ for par_name, samples in series.items():
 <ul>
 <li><code>parameter_names</code> (<code>str | list[str]</code>): One parameter name or a list of names.</li>
 <li><code>data_provider</code> (<code>str</code>): Provider name used for data retrieval.</li>
-<li><code>start</code> (<code>str | datetime | None</code>): Optional start time.</li>
-<li><code>end</code> (<code>str | datetime | None</code>): Optional end time.</li>
+<li><code>start</code> (<code>str | datetime | None</code>): Optional start time, in UTC.</li>
+<li><code>end</code> (<code>str | datetime | None</code>): Optional end time, in UTC.</li>
 <li><code>ctx</code> (<code>MustContext | None</code>): Optional authenticated context.</li>
 </ul>
 <p>If <code>start</code> and <code>end</code> are omitted, the helper uses metadata bounds
@@ -850,7 +850,7 @@ for par_name, samples in series.items():
 <p>Returns:</p>
 <ul>
 <li><code>dict[str, list[tuple[datetime, float | int]]]</code>: Mapping of parameter name to
-  <code>(timestamp, value)</code> samples.</li>
+  <code>(timestamp, value)</code> samples. The timestamps are naive <code>datetime</code>s in UTC.</li>
 </ul>
 
 

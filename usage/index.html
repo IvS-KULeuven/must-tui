@@ -472,6 +472,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#pan-and-zoom-in-the-plot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pan and Zoom in the Plot
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#global-key-bindings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -766,6 +777,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pan-and-zoom-in-the-plot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pan and Zoom in the Plot
+      
+    </span>
+  </a>
   
 </li>
       
@@ -1123,8 +1145,8 @@ parameter.</p>
 <td>Toggle between the built-in TUI plot and an external Matplotlib window</td>
 </tr>
 <tr>
-<td><strong>Data Range</strong> button</td>
-<td>Set the time range to the selected parameter's first and last sample, as reported by MUST</td>
+<td><strong>Range…</strong> button (<code>F6</code>)</td>
+<td>Pick a time range from presets, the selected parameter's data range, or recently used ranges</td>
 </tr>
 <tr>
 <td><strong>Y Range</strong> button</td>
@@ -1132,7 +1154,7 @@ parameter.</p>
 </tr>
 <tr>
 <td><strong>Start → End</strong> fields</td>
-<td>Set the start and end time for data retrieval and the plot x-axis</td>
+<td>Set the start and end time (UTC) for data retrieval and the plot x-axis</td>
 </tr>
 <tr>
 <td><strong>Lock</strong> checkbox</td>
@@ -1140,24 +1162,52 @@ parameter.</p>
 </tr>
 </tbody>
 </table>
+<p>The <strong>Range…</strong> button (or <code>F6</code>, from anywhere on the main screen) opens a list to pick a time range
+from, with Enter or a click (Escape cancels):</p>
+<ul>
+<li><strong>Presets</strong>, relative to the moment the list is opened: last hour, last 6 hours, last 24 hours,
+  last 3, 7 and 30 days, today (UTC midnight up to now) and yesterday (midnight to midnight).</li>
+<li><strong>Parameter data range</strong>: the selected parameter's first and last sample, as reported by MUST.
+  When there is no such range (no parameter selected yet, or it has no data), the entry says why and
+  can't be selected.</li>
+<li><strong>Last hour/6 hours/24 hours/3, 7 and 30 days of data</strong>: the same durations, but ending at the
+  selected parameter's last sample instead of now, for a parameter that stopped reporting a while
+  ago. The start is not clamped to the first sample, so for a parameter with less data than the
+  chosen duration, the plot simply starts empty. Only shown when the parameter data range is available.</li>
+<li><strong>Recent</strong>: the 10 most recently applied time ranges, however they were set (typed, picked from
+  this list, …), except the current one.</li>
+</ul>
+<p>The recent ranges are saved in <code>time_ranges.json</code> in the cache directory (see
+<a href="../env/">Environment</a>), and the app starts with the most recent one. The very first time, or when
+that file is missing or unreadable, it starts with the last day up to now. A range is always
+remembered as absolute start and end times: picking "Last 6 hours" today and restarting tomorrow
+gives today's 6 hours again, not tomorrow's — pick the preset again for that.</p>
 <p>By default the Y-axis auto-scales to fit whatever is currently plotted. The <strong>Y Range</strong> button opens
 a small dialog with <strong>Min</strong> and <strong>Max</strong> fields (pre-filled with the currently plotted data's range,
 or the active locked range if one is set) and three actions: <strong>Apply</strong> (validates that Min is less
 than Max), <strong>Auto</strong> (clears the locked range immediately), and <strong>Cancel</strong>. Once a range is locked,
 it stays in effect — across new parameter selections, time range reloads, and clearing the plot —
 until you choose <strong>Auto</strong> again, for both the TUI and Matplotlib backends.</p>
+<p>All times in must-tui are <strong>UTC</strong>: the time range fields, <code>now</code>/<code>today</code>, the presets, the plot's time
+axis (both the TUI plot and the Matplotlib window) and the sample times, whatever your computer's
+own timezone is.</p>
 <p>Type a date-time as <code>YYYY-MM-DD HH:MM:SS</code>. Shorter forms are accepted too: <code>YYYY-MM-DD HH:MM</code>
 (seconds 0) and <code>YYYY-MM-DD</code> (midnight). A field is applied when you press <strong>Enter</strong> or leave it
 (e.g. with <strong>Tab</strong>); typing alone changes nothing. <strong>Escape</strong> leaves the field, committing a
 pending valid edit first, the same as <strong>Tab</strong>.</p>
-<p>Relative forms are also accepted, resolved against the current local time:</p>
+<p>Relative forms are also accepted, resolved against the current UTC time:</p>
 <ul>
-<li><code>now</code>, <code>today</code>, <code>yesterday</code>, <code>tomorrow</code> — <code>today</code>/<code>yesterday</code>/<code>tomorrow</code> snap to local midnight;
+<li><code>now</code>, <code>today</code>, <code>yesterday</code>, <code>tomorrow</code> — <code>today</code>/<code>yesterday</code>/<code>tomorrow</code> snap to UTC midnight;
   <code>now</code> keeps the current time, to the second.</li>
 <li>Any of those with a signed offset, e.g. <code>now-6h</code>, <code>tomorrow+1d</code>, <code>yesterday-3h</code>. The offset uses
   <code>w</code>eeks, <code>d</code>ays, <code>h</code>ours, <code>m</code>inutes and <code>s</code>econds, and they can be combined: <code>now-1d2h30m</code>.</li>
 <li>A bare offset such as <code>-2h30m</code> or <code>+1w</code> is relative to <code>now</code>. The sign is required (<code>6h</code> alone is
   rejected as ambiguous).</li>
+<li><code>start</code> and <code>end</code> are the current time range's start and end (as they were before this edit), with
+  or without an offset: <code>end-6h</code> in the start field gives the 6 hours up to the current end,
+  <code>start+90m</code> in the end field the 90 minutes from the current start. An expression on the <em>other</em>
+  end keeps that end where it is, even with <strong>Lock</strong> on; with Lock on, an expression on the field's
+  own end (e.g. <code>start+1d</code> in the start field) moves the whole range, as any other edit would.</li>
 </ul>
 <p><strong>↑ / ↓</strong> step the date-time component the cursor is on (year, month, day, hour, minute, second) up
 or down by one, directly in the field's text — without applying it, so pending edits are still only
@@ -1191,6 +1241,64 @@ notification reports that only the first part of it was loaded.</p>
 <p>Use the <strong>Clear Plot</strong> button (or press <code>Ctrl+L</code>) to reset the plot.</p>
 <p>The plot marker style can be cycled through four options (Braille, Standard Definition, High
 Definition, Dot) with <code>F3</code>.</p>
+<hr />
+<h2 id="pan-and-zoom-in-the-plot">Pan and Zoom in the Plot<a class="headerlink" href="#pan-and-zoom-in-the-plot" title="Permanent link">&para;</a></h2>
+<p>Click the plot (or <strong>Tab</strong> to it) to give it focus: its border lights up, like the parameter list's,
+and its keys show in the footer:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>←</code> / <code>→</code></td>
+<td>Move the time range back / forward by half its duration</td>
+</tr>
+<tr>
+<td><code>+</code> (or <code>=</code>)</td>
+<td>Zoom in: half the duration, around the centre</td>
+</tr>
+<tr>
+<td><code>-</code></td>
+<td>Zoom out: double the duration, around the centre</td>
+</tr>
+<tr>
+<td><code>0</code></td>
+<td>Set the time range to the selected parameter's data range (its first to last sample)</td>
+</tr>
+<tr>
+<td><code>Ctrl+←</code> / <code>Ctrl+→</code></td>
+<td>Move the time range back / forward by a quarter of its duration</td>
+</tr>
+<tr>
+<td><code>Ctrl+↑</code> / <code>Ctrl+↓</code></td>
+<td>Zoom in / out by a quarter: to 3/4 / 4/3 of the duration</td>
+</tr>
+</tbody>
+</table>
+<p>The smaller zoom steps use the arrow keys rather than <code>+</code>/<code>-</code>, because terminals such as Ghostty use
+<code>Ctrl</code> with <code>+</code>/<code>-</code> for their own font size. There are no <code>Shift</code>+arrow keys: tmux uses those itself.
+Zooming out by a step undoes zooming in by the same step. The <code>Ctrl</code> keys are listed in the help
+(<code>F1</code>) but not in the footer, to keep it short.</p>
+<p>The mouse wheel over the plot zooms too, in smaller steps (×1.25 per wheel event). Pan and zoom work in
+whole seconds, down to a one-second range.</p>
+<p>Each step moves the plot's time axis and the <strong>Start → End</strong> fields at once. About 0.3 s after the
+last step, the new range is applied: the plotted parameters are fetched again for it, unless all of
+their data for it was already loaded — zooming in, or panning/zooming back within the range fetched
+before, then needs no fetch and just redraws the samples at full detail. Data that was cut short by
+the sample limit is always fetched again. While pan/zoom fetches, the plot is not covered by the
+loading spinner, so you can keep panning and zooming; a newer step cancels a fetch that is no longer
+needed.</p>
+<p>The plot draws a line between consecutive samples, also across a gap in the data, where it can look
+like a slope that isn't in the data. Press <code>F7</code> to show the samples only. When zooming in without a
+fetch, the nearest sample just outside the new range is kept, so a line crossing the edge is still
+drawn. After a fetch, MUST returns only the samples inside the range, so such a line then starts at
+the first sample inside it.</p>
+<p>A pan/zoom session is remembered as one recent range (see <strong>Range…</strong>): the view you ended up with,
+not every step on the way.</p>
 <hr />
 <h2 id="global-key-bindings">Global Key Bindings<a class="headerlink" href="#global-key-bindings" title="Permanent link">&para;</a></h2>
 <p>These bindings are available anywhere in the application. Every one of them is a <code>Ctrl</code>-combo or a
@@ -1243,6 +1351,18 @@ regardless of where focus is:</p>
 <tr>
 <td><code>Ctrl+R</code></td>
 <td>Hard-reset the parameter cache (wipes SQLite cache, then re-fetches)</td>
+</tr>
+<tr>
+<td><code>F6</code></td>
+<td>Choose a time range: presets, the selected parameter's data range, or a recently used range</td>
+</tr>
+<tr>
+<td><code>F7</code></td>
+<td>Toggle between lines connecting the samples and the samples only (points), in both plot backends</td>
+</tr>
+<tr>
+<td><code>F8</code></td>
+<td>Mute / unmute informational notifications, e.g. during a live demo; warnings and errors still show</td>
 </tr>
 </tbody>
 </table>

@@ -13,11 +13,17 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
 
 ## Parameter List and Plot
 
+- All times are **UTC**: the time range fields, `now`/`today`, the presets and the plot's time axis.
+
 - Select a parameter (Enter or click) to load its MIB info, server metadata, and plot its data for
   the current time range.
 - Multiple parameters can be plotted together; each new selection adds a trace without clearing
   previous ones.
-- The **Data Range** button sets the time range to the selected parameter's first and last sample.
+- The **Range…** button (or `F6`) picks a time range from a list: the last hour, 6 hours, 24 hours,
+  3/7/30 days, today, yesterday, the selected parameter's first-to-last sample on MUST, the last
+  hour/6 hours/…/30 days of that parameter's data (up to its last sample), or one of the 10 most
+  recently used ranges. The app starts with the range you used last (the last day up to now
+  the very first time).
 - The Y-axis auto-scales by default. The **Y Range** button sets an explicit Min/Max, or goes back
   to auto-scaling; a locked range stays in effect until you choose Auto again.
 - The plot marker style can be cycled through four options (Braille, Standard Definition, High
@@ -33,3 +39,11 @@ currently loaded, and how long ago the parameter cache was last refreshed.
 ## Keyboard Shortcuts
 
 <!-- KEYBINDINGS -->
+
+### In the plot
+
+Click the plot (or Tab to it) first. The mouse wheel over the plot zooms too, in smaller steps.
+Every pan/zoom shows at once; about 0.3 s after the last one, the plotted parameters are fetched
+for the new range, unless their data for it was already loaded (e.g. when zooming in).
+
+<!-- PLOT_KEYBINDINGS -->

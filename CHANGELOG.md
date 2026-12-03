@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Pan and zoom the time range from the plot: with the plot focused (click it), `←`/`→` move the range by half its
+  duration, `+`/`-` zoom in/out by a factor 2, `0` goes to the selected parameter's data range, and the mouse wheel
+  zooms in smaller steps. The plot follows at once; the data is fetched once the keys pause, and not at all when it
+  was already loaded (zooming in now shows the samples at full detail instead of the earlier downsampled view).
+- `F8` mutes informational notifications (e.g. "Reloading…"/"Reloaded…"), for a live demo; warnings and errors
+  still show. Muting also clears the notifications on screen; the header shows "notifications muted" while it's on.
+- With the plot focused, `Ctrl` takes smaller steps: `Ctrl+←/→` pan by a quarter of the range, `Ctrl+↑/↓` zoom
+  in/out by a quarter.
+- A reload after a time range change (also pan/zoom) shows one notification with its result; "Reloading…" is only
+  shown first when the fetch takes longer than a second.
+- The plot has a border that lights up while it has focus (its pan/zoom keys work then), like the parameter list.
+- `F7` switches the plot between lines connecting the samples and the samples only (points, no lines), in both the
+  TUI and the Matplotlib plot. The header shows "points only" while it's on.
+
+### Fixed
+
+- Fixed: after a failed login, answering the Abort/Ignore dialog with Ignore logged an error ("Task exception was
+  never retrieved", `NoActiveWorker`) and skipped the rest of startup. Startup now completes normally.
+- Fixed: the plot's time axis and the plotted samples were shifted by the computer's UTC offset (e.g. two hours
+  in Belgian summer time). The TUI plot labelled a 12:00–13:00 range as 14:00–15:00, and the samples were drawn
+  outside the selected range, so a short range could look empty.
+
+### Changed
+
+- must-tui now works in UTC everywhere, whatever the computer's timezone: the time range fields, `now`, `today`,
+  `yesterday`, `tomorrow`, the presets and the startup range, and the sample timestamps, also those returned by
+  the Python helpers such as `get_parameter_series()` (previously local time).
+
+### Added
+
+- The time range fields accept `start` and `end` (the current range's start and end) with an optional offset,
+  e.g. `end-6h` in the start field for the 6 hours up to the current end, or `start+90m` in the end field. An
+  expression on the other end keeps that end fixed, even with Lock on.
+
+- A **Range…** button (also `F6`) opens a list of time ranges to pick from: the last hour, 6 hours, 24 hours,
+  3, 7 and 30 days, today, yesterday, the selected parameter's data range on MUST, the last hour, 6 hours, …,
+  30 days of that parameter's data (ending at its last sample instead of now), and the 10 most recently used
+  ranges. It replaces the **Data Range** button, whose function is now the "Parameter data range" entry.
+
+### Changed
+
+- The app now starts with the time range used last, instead of a fixed 2 to 5 December 2025. The first time, it
+  starts with the last day up to now. Recent ranges are saved in `time_ranges.json` in the cache directory.
+
 ## [0.5.0] - 2026-10-12
 
 ### Added

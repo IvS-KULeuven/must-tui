@@ -791,3 +791,197 @@ def test_command_context_sets_the_time_range_and_shows_markdown(monkeypatch, ins
         assert app.screen._markdown == "# Title\n\nSome *text*."
 
     _run_app_with_groups(monkeypatch, profile(), check)
+
+
+# --- derived parameters -------------------------------------------------------------------------------------------
+
+DERIVED_PLUGIN = """
+    class Plugin:
+        name = "Derived"
+
+        def derived_parameters(self, catalog, mib):
+            return [
+                {"name": "SUM12", "description": "sum of 1 and 2", "unit": "V",
+                 "inputs": ["XYZ00001", "XYZ00002"], "compute": self.sum},
+                {"name": "BROKEN", "description": "fails", "inputs": ["XYZ00001"], "compute": self.broken},
+                {"name": "MISSING", "inputs": ["NOPE"], "compute": self.sum},
+            ]
+
+        @staticmethod
+        def sum(inputs):
+            (times, first), (_, second) = inputs["XYZ00001"], inputs["XYZ00002"]
+            return times[: len(second)], [a + b for a, b in zip(first, second)]
+
+        @staticmethod
+        def broken(inputs):
+            raise RuntimeError("bad input")
+
+
+    def create_plugin(context):
+        return Plugin()
+"""
+
+HANG = None
+
+
+def _fake_must(monkeypatch, plan):
+    """Fake MUST data: `plan[name]` = page sizes (`HANG`: a page that never comes); values: index + 10 * n.
+
+    Returns the list of (name, start) fetches and of names asked for metadata. A derived name never reaches MUST.
+    """
+
+    import must_tui.must_app as must_app
+
+    fetches, metadata_requests = [], []
+
+    async def fake_get_parameter_data(_ctx, _provider, name, start, end, paginated=False, truncated=None):
+        assert name in plan, f"{name} was sent to MUST"
+        fetches.append((name, start))
+        first = datetime.datetime.fromisoformat(start)
+        base = 10 * int(name[-1])
+        offset = 0
+        for size in plan[name]:
+            if size is HANG:
+                await asyncio.Event().wait()
+            ms = [int((first + datetime.timedelta(minutes=offset + i)).replace(tzinfo=datetime.timezone.utc)
+                      .timestamp() * 1000) for i in range(size)]
+            yield {"content": [{"data": [{"date": str(m), "value": float(base + offset + i)}
+                                         for i, m in enumerate(ms)]}]}
+            offset += size
+
+    async def fake_metadata(_ctx, name):
+        metadata_requests.append(name)
+        return []
+
+    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(must_app, "get_parameter_metadata", fake_metadata)
+    return fetches, metadata_requests
+
+
+async def _derived_ready(app, pilot):
+    for _ in range(100):
+        if app.derived:
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("no derived parameters")
+
+
+def test_derived_parameters_are_listed_selected_and_plotted(monkeypatch, install):
+    from textual.widgets import Input
+
+    from must_tui.must_app import ParameterInfo, ParameterMetadata, parameter_data_range
+    from must_tui.time_range_input import TimeRange
+
+    install("derived", DERIVED_PLUGIN)
+    plan = {"XYZ00001": [3], "XYZ00002": [3]}
+    fetches, metadata_requests = _fake_must(monkeypatch, plan)
+
+    async def check(app, pilot, _select, shown, status):
+        notifications = []
+        app.notify = lambda message, **kwargs: notifications.append((message, kwargs.get("severity")))
+        await _derived_ready(app, pilot)
+        await app.update_derived_parameters().wait()  # again, now that notifications are recorded
+        await pilot.pause()
+
+        assert list(app.derived) == ["SUM12", "BROKEN"]
+        assert "SUM12 [derived: sum of 1 and 2]" in shown() and "BROKEN [derived: fails]" in shown()
+        assert "5 parameters" in status()
+        assert ("Derived parameter 'MISSING' left out: input(s) not known to MUST: NOPE.", "warning") in notifications
+        assert "SUM12" not in app.pars_catalog  # MUST's catalog (shared with the REPL) is left alone
+
+        app.screen.query_one("#input-search", Input).value = "derived: sum"
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if shown() == ["SUM12 [derived: sum of 1 and 2]"]:
+                break
+        assert shown() == ["SUM12 [derived: sum of 1 and 2]"]
+
+        app.select_parameter("SUM12")
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if app.plot_widget.labels and not app.workers._workers:
+                break
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        info = app.screen.query_one(ParameterInfo).par_info
+        assert info["description_2"] == "Derived by plugin Derived from: XYZ00001, XYZ00002" and info["unit"] == "V"
+        metadata = app.screen.query_one(ParameterMetadata).metadata
+        assert metadata["provider"] == "plugin Derived" and metadata["data-type"] == "derived"
+        with pytest.raises(ValueError, match="no data range on MUST"):
+            parameter_data_range(metadata)
+        assert metadata_requests == []  # no MUST request for a derived parameter
+        assert [name for name, _ in fetches] == ["XYZ00001", "XYZ00002"]
+        assert app.plot_widget.labels == ["SUM12"]
+        assert app.plot_widget.data[0] == [30.0, 32.0, 34.0]  # (10 + i) + (20 + i)
+
+        # A new time range: the inputs are fetched again and it's computed again.
+        app.time_range = TimeRange(app.time_range.start + datetime.timedelta(days=1),
+                                   app.time_range.end + datetime.timedelta(days=1))
+        await app.reload_plotted_parameters().wait()
+        assert [name for name, _ in fetches][2:] == ["XYZ00001", "XYZ00002"]
+        assert app.plot_widget.fetched_ranges == [(app.time_range, False)]
+
+    _run_app_with_groups(monkeypatch, profile("derived"), check)
+
+
+def test_a_failing_compute_is_shown_and_plots_nothing(monkeypatch, install):
+    install("derived", DERIVED_PLUGIN)
+    _fake_must(monkeypatch, {"XYZ00001": [3], "XYZ00002": [3]})
+
+    async def check(app, pilot, _select, _shown, _status):
+        notifications = []
+        app.notify = lambda message, **kwargs: notifications.append((message, kwargs.get("severity")))
+        await _derived_ready(app, pilot)
+        await app.plot_parameter("BROKEN").wait()
+        assert app.plot_widget.labels == []
+        assert ("Computing BROKEN failed: bad input", "error") in notifications
+
+    _run_app_with_groups(monkeypatch, profile("derived"), check)
+
+
+def test_escape_during_the_second_input_plots_an_incomplete_derived_parameter(monkeypatch, install):
+    install("derived", DERIVED_PLUGIN)
+    plan = {"XYZ00001": [4], "XYZ00002": [2, HANG]}
+    _fake_must(monkeypatch, plan)
+
+    async def check(app, pilot, _select, _shown, _status):
+        await _derived_ready(app, pilot)
+        worker = app.plot_parameter("SUM12")
+        for _ in range(200):
+            await pilot.pause(0.02)
+            if "input 2/2 XYZ00002: 2 samples" in app.fetch_progress_text():
+                break
+        assert app.fetch_progress_text() == "Loading SUM12: input 2/2 XYZ00002: 2 samples – Esc: stop"
+        await pilot.press("escape")
+        await worker.wait()
+        assert app.plot_widget.data == [[30.0, 32.0]]
+        assert app.plot_widget.fetched_ranges == [(app.time_range, True)]  # incomplete
+
+    _run_app_with_groups(monkeypatch, profile("derived"), check)
+
+
+def test_switching_the_plugin_removes_its_derived_parameters(monkeypatch, install):
+    install("derived", DERIVED_PLUGIN)
+    install("groups", GROUPS_PLUGIN)
+    fetches, _ = _fake_must(monkeypatch, {"XYZ00001": [3], "XYZ00002": [3]})
+
+    async def check(app, pilot, _select, shown, _status):
+        notifications = []
+        app.notify = lambda message, **kwargs: notifications.append(message)
+        await _derived_ready(app, pilot)
+        await app.plot_parameter("SUM12").wait()
+        await app.plot_parameter("XYZ00001").wait()
+        assert app.plot_widget.labels == ["SUM12", "XYZ00001"]
+
+        await app.switch_plugin("groups")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.derived == {} and app.plot_widget.labels == ["XYZ00001"]
+        assert not [label for label in shown() if "derived" in label]
+        assert "Removed from the plot (derived by the previous plugin): SUM12." in notifications
+
+        await app.reload_plotted_parameters().wait()  # SUM12 isn't sent to MUST (the fake would fail)
+        assert fetches[-1][0] == "XYZ00001"
+
+    _run_app_with_groups(monkeypatch, profile("derived"), check)

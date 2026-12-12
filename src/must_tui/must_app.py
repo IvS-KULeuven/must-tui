@@ -46,6 +46,14 @@ from must_tui.matplotlib_bridge import MatplotlibPlotter, can_open_matplotlib_wi
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async, mib_info_markdown
 from must_tui.parameter_cache import get_parameter_cache_updated_at
 from must_tui.plugin_context import CommandContext
+from must_tui.series import (
+    DerivedParameter,
+    FetchResult,
+    derived_parameter_info,
+    derived_parameter_metadata,
+    derived_parameters_from_plugin,
+    fetch_derived,
+)
 from must_tui.plugins import (
     LoadedPlugin,
     PluginCommand,
@@ -286,6 +294,8 @@ def parameter_data_range(metadata: dict) -> TimeRange:
         ValueError: with a message that can be shown to the user, when the metadata has no (valid) sample range.
     """
 
+    if metadata.get("data-type") == "derived":
+        raise ValueError("A derived parameter has no data range on MUST.")
     first_sample, last_sample = metadata.get("first-sample"), metadata.get("last-sample")
     if not isinstance(first_sample, str) or not isinstance(last_sample, str):
         raise ValueError("Select a parameter with data on MUST first.")
@@ -460,23 +470,6 @@ NAVIGATION_DEBOUNCE = 0.3
 RELOAD_NOTICE_DELAY = 1.0
 """Seconds a reload may take before "Reloading…" is shown; a quicker one only shows its result, one notification."""
 
-
-@dataclasses.dataclass
-class FetchResult:
-    """The samples of one parameter fetched for a time range (see `MUSTApp._fetch_parameter_data()`)."""
-
-    timestamps: list[datetime.datetime] = dataclasses.field(default_factory=list)
-    values: list[float] = dataclasses.field(default_factory=list)
-    responded: bool = False
-    """At least one page came back from MUST."""
-    truncated: bool = False
-    """MUST had more samples than the pagination safety limit allowed."""
-    stopped: bool = False
-    """The user stopped the fetch (Escape): the samples are those fetched until then."""
-
-    @property
-    def incomplete(self) -> bool:
-        return self.truncated or self.stopped
 
 PLOT_TIME_TICKS = 5
 """Number of labelled ticks on the TUI plot's time axis, both ends included (plotext's own default count)."""
@@ -931,6 +924,8 @@ class MUSTApp(App[None]):
         self._fetch_stops: dict[asyncio.Event, str] = {}
         """The running fetches that Escape can stop, with their progress text (see `_stoppable_fetch()`)."""
         self.selected_parameter: str | None = None
+        self.derived: dict[str, DerivedParameter] = {}
+        """The plugin's derived parameters by name (not in `pars_catalog`: that's MUST's, and shared with the REPL)."""
         """The MIB name of the parameter last picked (in the list, or by a plugin command)."""
         self.pars_catalog: dict = {}
         self.pars_mapping: dict = {}
@@ -1127,7 +1122,19 @@ class MUSTApp(App[None]):
         return search_input, option_list
 
     def _apply_parameter_catalog(self, catalog: dict[str, dict[str, str]]) -> None:
+        """Use `catalog` (MUST's parameters): rebuild the list, and ask the plugin for its groups and derived ones."""
+
         self.pars_catalog = catalog
+        self._build_options()
+        if self.plugin is not None and self.plugin.has_hook("parameter_groups"):
+            self.update_parameter_groups()
+        if self.plugin is not None and self.plugin.has_hook("derived_parameters"):
+            self.update_derived_parameters()
+
+    def _build_options(self) -> None:
+        """Build the parameter list's labels (MUST's parameters and the derived ones) and refill the list."""
+
+        catalog = self.pars_catalog
         self.pars_mapping = {}
         self.pars_descriptions = {}
         plugin = self.plugin if self.plugin is not None and self.plugin.has_hook("parameter_description") else None
@@ -1155,11 +1162,14 @@ class MUSTApp(App[None]):
                 label = f"{label} ({mib_name})"
             self.pars_mapping[label] = mib_name
 
+        for name, parameter in self.derived.items():
+            description = f"derived: {parameter.description}"
+            self.pars_descriptions[name] = description
+            self.pars_mapping[f"{name} [{description}]"] = name
+
         self.all_options = sorted(self.pars_mapping.keys())
         self.all_search_fields = [self._option_search_fields(opt) for opt in self.all_options]
         self._apply_group_filter()
-        if self.plugin is not None and self.plugin.has_hook("parameter_groups"):
-            self.update_parameter_groups()
 
     def _apply_group_filter(self) -> None:
         """Set `options`/`search_fields` to the selected group's part of all parameters, and refill the list."""
@@ -1197,6 +1207,24 @@ class MUSTApp(App[None]):
             return  # the plugin, catalog or MIB changed meanwhile: a newer run of this worker (if any) follows
         self._set_parameter_groups(groups)
 
+    @work(exclusive=True, group="derived-parameters")
+    async def update_derived_parameters(self) -> None:
+        """Ask the plugin for its derived parameters (on a thread), then add them to the parameter list."""
+
+        plugin, catalog, mib = self.plugin, self.pars_catalog, self.pars_info
+        if plugin is None:
+            return
+        derived, problems = await asyncio.to_thread(derived_parameters_from_plugin, plugin, catalog, mib)
+        if plugin is not self.plugin or catalog is not self.pars_catalog or mib is not self.pars_info:
+            return  # changed meanwhile: a newer run of this worker (if any) follows
+        self.derived = derived
+        self._build_options()
+        self._update_group_select()  # a group's count includes its derived parameters
+        if problems:
+            more = f" (and {len(problems) - 1} more, see the log)" if len(problems) > 1 else ""
+            self.notify(f"{problems[0][:1].upper()}{problems[0][1:]}{more}.", title=f"Plugin {plugin.name}",
+                        severity="warning")
+
     def _set_parameter_groups(self, groups: dict[str, frozenset[str]]) -> None:
         """Use `groups` (name → MIB names): update the selector, and keep the selected group if it still exists."""
 
@@ -1223,7 +1251,7 @@ class MUSTApp(App[None]):
                 return
             if not select.is_mounted:
                 return
-        catalog_names = set(self.pars_catalog)
+        catalog_names = set(self.pars_catalog) | set(self.derived)
         select.display = bool(self.parameter_groups)
         select.set_options(
             (f"{name} ({len(members & catalog_names):,})", name) for name, members in self.parameter_groups.items()
@@ -1555,6 +1583,7 @@ class MUSTApp(App[None]):
         reloaded: dict[str, tuple[list[datetime.datetime], list[float], TimeRange, bool]] = {}
         without_data: list[str] = []
         truncated_names: list[str] = []
+        failed: list[str] = []
         stopped = False
         with self._stoppable_fetch(f"Reloading {names[0]}") as (stop, set_progress):
             try:
@@ -1562,9 +1591,11 @@ class MUSTApp(App[None]):
                     prefix = f"Reloading {name} ({index}/{len(names)})" if len(names) > 1 else f"Reloading {name}"
                     set_progress(f"{prefix}…")
                     result = await self._fetch_parameter_data(
-                        name, time_range, stop, lambda count: set_progress(f"{prefix}: {count:,} samples")
+                        name, time_range, stop, lambda detail: set_progress(f"{prefix}: {detail}")
                     )
-                    if result.timestamps and result.values:
+                    if result.error:
+                        failed.append(name)
+                    elif result.timestamps and result.values:
                         reloaded[name] = (result.timestamps, result.values, time_range, result.incomplete)
                         if result.incomplete:
                             truncated_names.append(name)
@@ -1601,8 +1632,10 @@ class MUSTApp(App[None]):
         message = f"Reloaded {len(reloaded)} of {len(names)} parameter(s) for {period}."
         if stopped:
             message = f"Stopped: {message}"
-            if kept:
-                message += f" Not reloaded (the earlier data is still shown): {', '.join(sorted(kept))}."
+            if kept - set(failed):
+                message += f" Not reloaded (the earlier data is still shown): {', '.join(sorted(kept - set(failed)))}."
+        if failed:
+            message += f" Could not compute (the earlier data is still shown, see the log): {', '.join(failed)}."
         if without_data:
             message += f" No data in this range for: {', '.join(without_data)} (removed from the plot)."
         if truncated_names:
@@ -1610,10 +1643,41 @@ class MUSTApp(App[None]):
         self.notify(
             message,
             title="Time range changed",
-            severity="warning" if (stopped or without_data or truncated_names) else "information",
+            severity="warning" if (stopped or without_data or truncated_names or failed) else "information",
         )
 
     async def _fetch_parameter_data(
+        self,
+        par_name: str,
+        time_range: TimeRange,
+        stop: asyncio.Event | None = None,
+        on_progress: Callable[[str], None] | None = None,
+    ) -> FetchResult:
+        """Fetch a parameter's data for a time range: from MUST, or for a derived one, its inputs, then compute it.
+
+        `on_progress` gets a short text after each page, e.g. "15,000 samples" or "input 2/3 ABC: 5,000 samples".
+        """
+
+        parameter = self.derived.get(par_name)
+        if parameter is None:
+            return await self._fetch_must_data(
+                par_name, time_range, stop, (lambda count: on_progress(f"{count:,} samples")) if on_progress else None
+            )
+
+        def input_progress(name: str, index: int) -> Callable[[int], None] | None:
+            if on_progress is None:
+                return None
+            prefix = f"input {index}/{len(parameter.inputs)} {name}"
+            on_progress(f"{prefix}…")
+            return lambda count: on_progress(f"{prefix}: {count:,} samples")
+
+        return await fetch_derived(
+            parameter,
+            lambda name, index: self._fetch_must_data(name, time_range, stop, input_progress(name, index)),
+            stop,
+        )
+
+    async def _fetch_must_data(
         self,
         par_name: str,
         time_range: TimeRange,
@@ -1772,12 +1836,16 @@ class MUSTApp(App[None]):
         # call; it isn't (yet) able to append more points to the trace it just added.
         with self._stoppable_fetch(f"Loading {par_name}…") as (stop, set_progress):
             result = await self._fetch_parameter_data(
-                par_name, fetched_range, stop, lambda count: set_progress(f"Loading {par_name}: {count:,} samples")
+                par_name, fetched_range, stop, lambda detail: set_progress(f"Loading {par_name}: {detail}")
             )
         timestamps, values = result.timestamps, result.values
         received_response = result.responded
 
         self._show_sample_count(par_name, len(timestamps) if received_response else None)
+
+        if result.error:
+            self.notify(result.error, title="Plot", severity="error")
+            return
 
         if result.stopped and not timestamps:
             self.notify(f"Stopped loading {par_name} before any data arrived.", title="Plot")
@@ -1878,14 +1946,42 @@ class MUSTApp(App[None]):
         self.plugin, self._plugin_error = plugin, None
         self.group = None
         self.parameter_groups = {}
+        old_derived, self.derived = set(self.derived), {}
+        if old_derived:
+            # Not MUST's: a reload would ask MUST for them. A fetch running for one is stopped with the rest.
+            self.workers.cancel_group(self, "plot")
+            self.workers.cancel_group(self, "reload")
+            removed = await self._remove_plotted(old_derived)
+            if removed:
+                self.notify(f"Removed from the plot (derived by the previous plugin): {', '.join(removed)}.",
+                            title="Plugin")
         self._update_group_select()
-        self._apply_parameter_catalog(self.pars_catalog)  # descriptions, groups, status bar
+        self._apply_parameter_catalog(self.pars_catalog)  # descriptions, groups, derived, status bar
         warnings = self._apply_plugin_commands()
         active = f"Plugin {plugin.name} is" if plugin is not None else "No plugin is"
         self.notify(f"{active} active until must-tui stops.", title="Plugin")
         for warning in warnings:
             self.notify(warning, title="Plugin", severity="warning")
         return True
+
+    async def _remove_plotted(self, names: set[str]) -> list[str]:
+        """Remove the plotted series of `names` (keeping the others as they are); returns the names removed."""
+
+        plot = self.plot_widget
+        series = list(zip(plot.labels, plot.time, plot.data, plot.fetched_ranges))
+        keep = [entry for entry in series if entry[0] not in names]
+        removed = list(dict.fromkeys(label for label, *_ in series if label in names))
+        if not removed:
+            return []
+        plot.clear_plot()
+        if keep:
+            plot.set_xlimits(self.time_range.start, self.time_range.end)
+            self._apply_ylimits(plot)
+            for label, timestamps, values, (fetched_range, truncated) in keep:
+                await plot.update(label, timestamps, values, fetched_range, truncated=truncated)
+        if self.plot_backend == "matplotlib":
+            self.matplotlib_plotter.sync_from_plotter(plot)
+        return removed
 
     # --- plugin commands --------------------------------------------------------------------------------------------
 
@@ -1978,7 +2074,7 @@ class MUSTApp(App[None]):
             parameter_info = self.screen.query_one(ParameterInfo)
         except NoMatches:
             return
-        self.call_later(parameter_info.update_info, mib_name, self.pars_info.get(mib_name, {}))
+        self.call_later(parameter_info.update_info, mib_name, self._parameter_info(mib_name))
         self.load_parameter_metadata(mib_name)
 
     def select_group(self, name: str | None) -> None:
@@ -2069,8 +2165,8 @@ class MUSTApp(App[None]):
         except NoMatches:
             return
 
-        if mib_name and mib_name in self.pars_info:
-            await parameter_info.update_info(mib_name, self.pars_info[mib_name])
+        if mib_name and (mib_name in self.pars_info or mib_name in self.derived):
+            await parameter_info.update_info(mib_name, self._parameter_info(mib_name))
         else:
             fallback_name = mib_name if isinstance(mib_name, str) and mib_name else str(par_name)
             await parameter_info.update_info(fallback_name, {})
@@ -2092,11 +2188,15 @@ class MUSTApp(App[None]):
     async def load_parameter_metadata(self, mib_name: str) -> None:
         """Fetch parameter metadata in the background, then request the plot.
 
-        Being exclusive, a new selection cancels a fetch that is still running.
+        Being exclusive, a new selection cancels a fetch that is still running. A derived parameter's metadata is
+        local: no MUST request.
         """
 
         try:
-            metadata = await get_parameter_metadata(self.must_ctx, mib_name)
+            if mib_name in self.derived:
+                metadata = [derived_parameter_metadata(self.derived[mib_name])]
+            else:
+                metadata = await get_parameter_metadata(self.must_ctx, mib_name)
             try:
                 parameter_metadata = self.screen.query_one(ParameterMetadata)
             except NoMatches:
@@ -2105,6 +2205,13 @@ class MUSTApp(App[None]):
         except Exception as exc:
             log.error(f"Loading metadata for parameter {mib_name} failed: {exc!r}")
         self.post_message(ParameterSelected(mib_name))
+
+    def _parameter_info(self, name: str) -> dict:
+        """The fields for the parameter info panel: the PCF's, or a derived parameter's own."""
+
+        if name in self.derived:
+            return derived_parameter_info(self.derived[name])
+        return self.pars_info.get(name, {})
 
     def _search_mode(self) -> str:
         return "jump" if self.jump else "fuzzy" if self.fuzz else "regex"

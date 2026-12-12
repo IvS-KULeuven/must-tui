@@ -67,6 +67,12 @@ class MustTuiPlugin(Protocol):
       taking a `must_tui.plugin_context.CommandContext`; a plain function runs on a worker thread, an `async` one on
       the event loop), and optionally `help` and `key` (`"ctrl+<letter>"` or `"f<n>"`; refused when must-tui or
       Textual already uses it). Called when the plugin is loaded.
+    - `derived_parameters(catalog, mib) -> list[dict]` — parameters computed from MUST parameters, shown in the
+      parameter list like the others. Each is a dict (or an object with these attributes): `name` (not a MUST
+      parameter), `inputs` (MUST parameter names), `compute(inputs) -> (times, values)` (called on a worker thread
+      with `{input name: (times, values)}`, MUST's `value`s, already in engineering units), and optionally
+      `description` and `unit`. Called on a worker thread after every catalog or MIB (re)load; see
+      `must_tui.series`.
     """
 
     name: str

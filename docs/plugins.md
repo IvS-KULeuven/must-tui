@@ -87,6 +87,7 @@ A hook that raises an exception is logged and not called again in that session.
 | `parameter_description(mib_name, metadata, mib_info)` | per parameter, whenever the catalog or the MIB is (re)loaded | The description shown in brackets after the name in the parameter list (and searched). `metadata` is the parameter's MUST metadata, `mib_info` its PCF fields (empty when the MIB doesn't have it). Return `None` to keep must-tui's own choice. Called for every parameter, so keep it fast. |
 
 | `parameter_groups(catalog, mib)` | after every catalog or MIB (re)load, on a worker thread | Named groups of parameters, offered in a selector next to the search field: `{"Camera N1": ["NC01A001", …], …}`, shown in this order. `catalog` maps the MIB names known to MUST to their metadata, `mib` the loaded PCF (MIB name → fields). Members are MIB names; names that aren't in the catalog are ignored, and the selector shows per group how many are. An invalid group is logged and left out. |
+| `derived_parameters(catalog, mib)` | after every catalog or MIB (re)load, on a worker thread | Parameters computed from MUST parameters; see [Derived parameters](#derived-parameters). |
 | `commands()` | at load (and after an `F10` switch) | Commands for the command palette (`Ctrl+P`), each optionally on a key; see [Commands](#commands). |
 
 ### Parameter groups
@@ -108,6 +109,21 @@ class PlatoPlugin:
                 groups[f"Subsystem {subsystem}"].append(name)
         return dict(sorted(groups.items()))
 ```
+
+### Sample values from MUST
+
+What must-tui plots, and what a plugin gets to work with, is the `value` of each sample in MUST link's response.
+One real response was checked (2026-12-09, PLATO parameter `DCUA1823`, `ICU_TERM_1`, the first page of 5,000
+samples):
+
+- `value` was a float in engineering units: 24.0–29.1 °C, not raw ADC counts, although the MIB gives this
+  parameter a calibration curve (`PCF_CURTX` `DCUFP00020`).
+- `calibratedValue` was `"N/A"` for every sample.
+- MUST's own metadata for it said `dataType: DOUBLE` and `unit: "none"`, while the MIB says `degC`: take units from
+  the MIB.
+
+So don't apply the MIB's calibration curves to `value`: that would calibrate twice. Whether MUST calibrates the
+values itself or receives them calibrated, and whether status or text parameters look the same, was not checked.
 
 ### Commands
 
@@ -161,5 +177,67 @@ class PlatoPlugin:
         context.show_markdown(name, f"Camera: {camera_of(name)}")  # camera_of(): the plugin's own lookup
 ```
 
-More hooks (derived parameters) will follow; the API version goes up when a plugin using one would misbehave on an
-older must-tui.
+### Derived parameters
+
+`derived_parameters(catalog, mib)` returns parameters that MUST doesn't have, computed from ones it has. Each is a
+dict (or an object with these attributes):
+
+| Field | |
+|---|---|
+| `name` | Shown in the parameter list; must not be the name of a MUST parameter. |
+| `inputs` | The MUST parameters (MIB names, in `catalog`) it is computed from. |
+| `compute` | `compute(inputs) -> (times, values)`; `inputs` maps each input's name to its `(times, values)`. |
+| `description` | Optional: shown after the name in the list, as `[derived: <description>]`, and searched. |
+| `unit` | Optional: shown in the parameter info. |
+
+`catalog` and `mib` are the same as for `parameter_groups()`, so the list can depend on which parameters exist. A
+derived parameter with a name MUST has, without a callable `compute`, or with an input MUST doesn't know is left
+out, with a warning.
+
+When a derived parameter is picked (or plotted again for a new time range), must-tui fetches its inputs for the
+time range, one after the other, and calls `compute` on a worker thread. The times are naive `datetime`s in UTC,
+sorted; the values are MUST's `value`s, in engineering units already (see [Sample values from
+MUST](#sample-values-from-must)): don't apply MIB calibration curves to them. Inputs are sampled independently, so
+their times usually differ: `compute` decides how to combine them. It returns two sequences of equal length: the
+times (`datetime`s; aware ones are converted to UTC) and the values (numbers).
+
+- An input without samples in the time range gives the derived parameter no data; `compute` isn't called.
+- `Escape` stops the fetch as for any parameter; when the inputs fetched until then have samples, `compute` gets
+  those and the result is marked incomplete.
+- When `compute` raises or returns something else, the error is shown and nothing is plotted; the other derived
+  parameters keep working.
+- No MUST request is made for a derived parameter's own metadata: the info panels show its description, unit and
+  inputs. It has no data range on MUST, so the Range… dialog can't offer one.
+- After a plugin switch (`F10`), the previous plugin's derived parameters are removed from the plot.
+- The REPL helpers (`get_parameter_series()` etc.) don't know derived parameters (yet).
+- Like a command, a `compute` that still runs when must-tui quits keeps the process alive until it returns.
+
+```python
+import bisect
+
+
+class PlatoPlugin:
+    def derived_parameters(self, catalog, mib):
+        if not {"DCUA1823", "DCUA1824"} <= set(catalog):
+            return []
+        return [{
+            "name": "ICU_TERM_DIFF",
+            "description": "ICU_TERM_1 - ICU_TERM_2",
+            "unit": "degC",
+            "inputs": ["DCUA1823", "DCUA1824"],
+            "compute": self.difference,
+        }]
+
+    @staticmethod
+    def difference(inputs):
+        (times, first), (times_2, second) = inputs["DCUA1823"], inputs["DCUA1824"]
+        result_times, result_values = [], []
+        for time, value in zip(times, first):
+            index = bisect.bisect_right(times_2, time) - 1  # the latest sample of the second at or before `time`
+            if index >= 0:
+                result_times.append(time)
+                result_values.append(value - second[index])
+        return result_times, result_values
+```
+
+More hooks may follow; the API version goes up when a plugin using one would misbehave on an older must-tui.

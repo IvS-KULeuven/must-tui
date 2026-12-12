@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the parameter list. See the new "Mission plugins" page.
 - A plugin can define parameter groups (`parameter_groups` hook): a selector next to the search field then limits
   the parameter list, and the search, to one group.
+- A plugin can add derived parameters (`derived_parameters` hook), computed from MUST parameters: they are in the
+  parameter list as `NAME [derived: …]`, and are fetched (their inputs), plotted, reloaded and stopped (`Escape`)
+  like the others.
 - A plugin can add commands (`commands` hook): they are in the command palette (`Ctrl+P`) and the help (`F1`), and
   can have a key (Ctrl+letter or a function key that must-tui doesn't use). The `generic` plugin has two: `Ctrl+G`
   shows the subsystem group of the selected parameter, and "Parameter group summary" lists the groups.

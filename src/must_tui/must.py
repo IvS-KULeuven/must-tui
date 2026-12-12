@@ -744,17 +744,21 @@ async def get_parameter_data(
 ):
     """Retrieve parameter data for a parameter from a data provider within a specified time range.
 
-    The dictionary has the following structure:
+    Each yielded page has the following structure (a page of the paginated endpoint was seen to be the `content`
+    list itself, without the surrounding dictionary; `get_raw_data_with_timestamp()` accepts both):
 
     - content: A list of dictionaries with the following keys:
 
         - monitoringChecks: None or a dictionary of monitoring checks
-        - metadata: A list with parameter metadata as a dictionary: id, name, description, subsystem, dataType,type, complete, unit
+        - metadata: A list of `{"key": ..., "value": ...}` items: id, name, description, subsystem, dataType, type,
+          complete, unit
         - data: A list of dictionaries with the following keys:
 
             - date (str): Timestamp in milliseconds since epoch
-            - value (int): Raw value
-            - calibratedValue (float): Calibrated value or 'N/A'
+            - value: The sample value. Checked on 2026-12-09 for one PLATO parameter (DCUA1823, ICU_TERM_1, which
+              has a calibration curve in the MIB): floats in engineering units (degC), *not* raw counts.
+            - calibratedValue: 'N/A' for every sample of that same response; possibly filled for other parameters
+              (not seen yet).
 
     - cursor: The cursor for pagination, empty string if no more data is available.
 
@@ -868,16 +872,19 @@ async def get_parameter_data(
 
 
 def get_raw_data_with_timestamp(data: dict) -> tuple[list[datetime.datetime], list[float]]:
-    """Extract raw data with timestamps from the parameter data dictionary.
+    """Extract the sample times and `value`s from a page of parameter data.
+
+    Despite the name, the values are MUST's `value` field as is, which was seen to be in engineering units
+    (calibrated), not raw counts; see `get_parameter_data()`. `calibratedValue` is not used.
 
     Args:
-        data (dict): The parameter data dictionary as returned by get_parameter_data().
+        data (dict): A page as yielded by get_parameter_data() (a dictionary with `content`, or that list itself).
 
     Returns:
-        A list of tuples containing datetime objects (naive, in UTC) and raw integer values.
+        The sample times (datetime objects, naive, in UTC) and the sample values.
     """
     timestamps = []
-    raw_values = []
+    values = []
 
     if isinstance(data, list):
         # If data is a list, assume it's the content list
@@ -891,11 +898,11 @@ def get_raw_data_with_timestamp(data: dict) -> tuple[list[datetime.datetime], li
             timestamp = datetime.datetime.fromtimestamp(int(entry["date"]) / 1000, tz=datetime.timezone.utc).replace(
                 tzinfo=None
             )
-            raw_value = entry["value"]
+            value = entry["value"]
             timestamps.append(timestamp)
-            raw_values.append(raw_value)
+            values.append(value)
 
-    return timestamps, raw_values
+    return timestamps, values
 
 
 async def _main():
@@ -937,7 +944,7 @@ async def _main():
             # )
             raw_data = get_raw_data_with_timestamp(data)
             # logger.info(f"Raw data with timestamps: {raw_data}")
-            logger.info(f"Raw data length: {len(raw_data[0])} timestamps, {len(raw_data[1])} values")
+            logger.info(f"Data length: {len(raw_data[0])} timestamps, {len(raw_data[1])} values")
     else:
         logger.error("Authentication failed. Please check your credentials.")
 

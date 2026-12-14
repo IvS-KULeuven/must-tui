@@ -28,6 +28,28 @@ must-tui --mission ariel
 
 `--list-plugins` prints the installed [plugins](plugins.md) and exits.
 
+### Plotting from the command line
+
+must-tui can plot parameters as soon as it has loaded the parameter list:
+
+```bash
+must-tui --plot 'FC2_._T_CCD_VAL' --start now-7d --backend matplotlib
+must-tui --plot NC01_CCD1_TS --plot NC01_PRT1 --start '2025-12-01 06:00' --end start+6h
+```
+
+- `--plot PATTERN` plots every parameter that PATTERN matches. It is a regular expression, matched like the search
+  box does: case-insensitive, against the parameter name and its descriptions. Give `--plot` more than once for
+  several patterns. The patterns end up in the search box, so the list shows what was plotted. A pattern that
+  matches nothing gives a warning. As with `Ctrl+T`, more than 20 parameters asks first and more than 200 is
+  refused.
+- `--start` and `--end` take what the time range fields take (`2025-12-01 06:00`, `now-7d`, `yesterday`, …);
+  `--start` can be relative to the end (`end-6h`) and `--end` to the start (`start+2h`). Without `--end` the range
+  ends now; without `--start` it is the day before `--end`; without both, the last time range used. Times are UTC.
+- `--backend matplotlib` also opens the Matplotlib window (it needs a graphical session); the default is `tui`.
+
+Invalid options (a pattern that isn't a valid regular expression, a start after the end) stop must-tui with a
+message before it starts.
+
 ## Configuration
 
 ### Creating the config file

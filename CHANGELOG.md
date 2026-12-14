@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Command line
+
+- Plot at startup: `must-tui --plot PATTERN` plots every parameter the regular expression matches (as the search
+  box does; `--plot` can be repeated), `--start`/`--end` set the time range (as in the time range fields, e.g.
+  `now-7d`, `end-6h`), and `--backend matplotlib` opens the Matplotlib window.
+
 ### Plot
 
 - The Matplotlib legend shows each parameter's MIB description (PCF_DESCR) after its name, e.g.

@@ -7,6 +7,7 @@ from .config_init import offer_init_config, run_init_config
 from .must_app import MUSTApp
 from .plugins import format_plugin_list, installed_plugins
 from .profile import ConfigError, default_config_file, load_profile
+from .startup_plot import BACKENDS, startup_plot_from_args
 
 from textual import log
 
@@ -37,7 +38,41 @@ def main():
         action="store_true",
         help="List the installed plugins (and mark the one configured for the mission), then exit.",
     )
+    plotting = parser.add_argument_group(
+        "plotting at startup",
+        "Plot parameters as soon as the parameter list is loaded, e.g. "
+        "must-tui --plot 'FC2_._T_CCD_VAL' --start now-7d --backend matplotlib",
+    )
+    plotting.add_argument(
+        "--plot",
+        metavar="PATTERN",
+        action="append",
+        help="Plot every parameter that PATTERN matches: a regular expression, matched like the search box does "
+        "(case-insensitive; name, descriptions). Can be given more than once.",
+    )
+    plotting.add_argument(
+        "--start",
+        metavar="TIME",
+        help="Start of the time range, as in the time range fields: '2025-12-01 06:00', 'now-7d', 'yesterday', "
+        "'end-6h', ... (default: the day before --end).",
+    )
+    plotting.add_argument(
+        "--end",
+        metavar="TIME",
+        help="End of the time range, e.g. 'now', '2025-12-02', 'start+6h' (default: now). Without --start and "
+        "--end, the last time range used.",
+    )
+    plotting.add_argument(
+        "--backend",
+        choices=list(BACKENDS),
+        default="tui",
+        help="Plot in the terminal (tui, the default) or also in a Matplotlib window (matplotlib).",
+    )
     args = parser.parse_args()
+    try:
+        startup_plot = startup_plot_from_args(args.plot, args.start, args.end, args.backend)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     config_file = args.config or default_config_file()
     if args.init_config:
@@ -55,7 +90,7 @@ def main():
             print(f"must-tui: no config file at {config_file}; create one with: must-tui --init-config", file=sys.stderr)
 
     try:
-        app = MUSTApp(config_file=args.config, mission=args.mission)
+        app = MUSTApp(config_file=args.config, mission=args.mission, startup_plot=startup_plot)
     except ConfigError as exc:
         sys.exit(f"must-tui: {exc}")
 

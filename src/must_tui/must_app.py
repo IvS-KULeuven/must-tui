@@ -24,6 +24,7 @@ from textual.screen import Screen
 from textual.events import MouseScrollDown, MouseScrollUp, MouseDown, MouseUp, MouseMove
 from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, OptionList, Select, Static
 from textual.widgets.option_list import Option
+from textual.worker import WorkerCancelled, WorkerFailed
 from textual_plotext import PlotextPlot as PlotWidget
 # rapidfuzz is not a direct dependency: it is the scoring engine that `thefuzz` (a dependency) is built on.
 from rapidfuzz import fuzz as rf_fuzz, process
@@ -64,6 +65,7 @@ from must_tui.plugins import (
     parameter_groups_from_plugin,
 )
 from must_tui.profile import MissionProfile, load_profile
+from must_tui.startup_plot import StartupPlot
 from must_tui.time_range_input import TimeRange, TimeRangeInput, format_datetime, parse_datetime, utc_timestamp
 from must_tui.time_ranges import (
     add_recent_time_range,
@@ -928,6 +930,7 @@ class MUSTApp(App[None]):
         config_file: Path | None = None,
         mission: str | None = None,
         profile: MissionProfile | None = None,
+        startup_plot: StartupPlot | None = None,
     ) -> None:
         """Create the app for one mission.
 
@@ -935,6 +938,7 @@ class MUSTApp(App[None]):
             config_file: The config file (default `~/.config/must-tui/config.json`).
             mission: The mission to use from the config file (see `must_tui.profile` for the default).
             profile: An already resolved mission profile; `config_file` and `mission` are then not used.
+            startup_plot: What to plot once the parameter list is loaded (`must-tui --plot …`).
 
         Raises:
             ConfigError: when the config file is invalid or the mission can't be selected.
@@ -1008,6 +1012,10 @@ class MUSTApp(App[None]):
         """Recently applied time ranges, most recent first, persisted in the cache directory (see `time_ranges`)."""
         self.time_range = self.recent_time_ranges[0] if self.recent_time_ranges else default_time_range()
         """Starts as the last range used in a previous session, or the last day up to now the first time."""
+        self.startup_plot = startup_plot
+        """From the command line: what to plot at startup (see `_run_startup_plot()`)."""
+        if startup_plot is not None and startup_plot.time_range is not None:
+            self.time_range = startup_plot.time_range  # before compose(): the fields show it from the start
         self.manual_ylimits: tuple[float, float] | None = None
         """User-locked Y-axis range (via the Y Range dialog); None means both plot backends auto-scale."""
 
@@ -1086,6 +1094,59 @@ class MUSTApp(App[None]):
 
         if self.must_ctx.authenticated and self._parameter_cache_is_stale():
             asyncio.create_task(self.refresh_parameter_catalog(force_refresh=True))
+
+        if self.startup_plot is not None:
+            await self._run_startup_plot(self.startup_plot)
+
+    async def _run_startup_plot(self, plot: StartupPlot) -> None:
+        """Do what the command line asked: the time range, the backend, and plot what matches the patterns.
+
+        The patterns are also put in the search box, so the list shows what was plotted. Plotting goes through
+        `plot_parameters()` (as Ctrl+T): its limits and confirmation apply.
+        """
+
+        if plot.time_range is not None:
+            self._remember_time_range(plot.time_range)
+        if plot.backend == "matplotlib":
+            self._enable_matplotlib_backend()
+        if not plot.patterns:
+            return
+
+        # A plugin's derived parameters are added by a worker after the catalog: let them be matched too.
+        for worker in list(self.workers):
+            if worker.group == "derived-parameters":
+                with contextlib.suppress(WorkerCancelled, WorkerFailed):
+                    await worker.wait()
+
+        names, unmatched = await asyncio.to_thread(self.match_parameter_names, plot.patterns)
+        controls = self._get_main_controls()
+        if controls is not None:
+            controls[0].value = "|".join(plot.patterns)  # the search box: the list shows the matches
+        if unmatched:
+            reason = " (offline: there is no parameter list)" if self.offline_mode else ""
+            self.notify(
+                f"No parameter matches {', '.join(repr(pattern) for pattern in unmatched)}{reason}.",
+                title="--plot",
+                severity="warning",
+            )
+        if names:
+            self.plot_parameters(names)
+
+    def match_parameter_names(self, patterns: tuple[str, ...]) -> tuple[list[str], list[str]]:
+        """The parameters (MIB names, in pattern then list order, no repeats) that the regex `patterns` match, as
+        the search box matches, and the patterns that match nothing. Pure on the catalog: can run on a thread."""
+
+        names: dict[str, None] = {}
+        unmatched = []
+        options, fields, mapping = self.all_options, self.all_search_fields, self.pars_mapping
+        for pattern in patterns:
+            indices = match_options(pattern, fields, "regex")
+            if not indices:
+                unmatched.append(pattern)
+            for index in indices:
+                if options[index] in mapping:
+                    names[mapping[options[index]]] = None
+        return list(names), unmatched
 
     def _apply_mib(self, result: MibLoadResult) -> None:
         """Use `result` as the MIB: for the parameter info panel, and the descriptions in the parameter list."""

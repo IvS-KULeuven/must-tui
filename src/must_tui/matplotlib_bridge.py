@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 
@@ -29,6 +29,13 @@ def plot_title(labels: list[str]) -> str:
     return "Parameters: " + ", ".join(unique)
 
 
+def legend_label(name: str, description: str) -> str:
+    """A series' legend entry: `"NAME – description"`, or just the name without a (distinct) description."""
+
+    description = description.strip()
+    return f"{name} – {description}" if description and description != name else name
+
+
 class MatplotlibPlotter:
     """Render the selected parameter data in a separate matplotlib process."""
 
@@ -39,7 +46,10 @@ class MatplotlibPlotter:
         "dot": ".",
     }
 
-    def __init__(self) -> None:
+    def __init__(self, describe: Callable[[str], str] | None = None) -> None:
+        """`describe(name)` gives the description shown after a parameter's name in the legend ("" for none)."""
+
+        self._describe = describe
         self.title: str = "Parameter Data Plot"
         self.data: list[list[float]] = []
         self.time: list[list[datetime.datetime]] = []
@@ -173,6 +183,7 @@ class MatplotlibPlotter:
             "marker": self.marker,
             "points_only": self.points_only,
             "labels": self.labels,
+            "legend": [legend_label(name, self._description(name)) for name in self.labels],
             "time": [[timestamp.isoformat() for timestamp in series] for series in self.time],
             "data": self.data,
             "xlimits": [self.xlimits[0].isoformat(), self.xlimits[1].isoformat()] if self.xlimits else None,
@@ -187,3 +198,11 @@ class MatplotlibPlotter:
 
     def replot(self) -> None:
         self._send_state()
+
+    def _description(self, name: str) -> str:
+        if self._describe is None:
+            return ""
+        try:
+            return str(self._describe(name) or "")
+        except Exception:  # a legend without a description is better than no plot
+            return ""

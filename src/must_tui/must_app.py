@@ -1000,7 +1000,7 @@ class MUSTApp(App[None]):
         self.fuzz = False
         self.markers = cycle(self.MARKERS.keys())
         self.plot_widget: TimeRangePlotter = TimeRangePlotter(self.must_ctx)
-        self.matplotlib_plotter = MatplotlibPlotter()
+        self.matplotlib_plotter = MatplotlibPlotter(describe=self._legend_description)
         self.plot_backend = "textual"
         self._latest_recent_from_navigation = False
         """Whether the first of `recent_time_ranges` was added by pan/zoom (see `_remember_time_range()`)."""
@@ -2566,6 +2566,11 @@ class MUSTApp(App[None]):
         except Exception as exc:
             log.error(f"Loading metadata for parameter {mib_name} failed: {exc!r}")
         self.post_message(ParameterSelected(mib_name))
+
+    def _legend_description(self, name: str) -> str:
+        """The MIB description (PCF_DESCR) of a plotted parameter, for the Matplotlib legend; "" when unknown."""
+
+        return str(self._parameter_info(name).get("description", "") or "")
 
     def _parameter_info(self, name: str) -> dict:
         """The fields for the parameter info panel: the PCF's, or a derived parameter's own."""

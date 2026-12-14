@@ -234,7 +234,8 @@ The lower-right area renders a time-series plot of the selected parameter(s).  M
 parameters can be overlaid — each new selection adds a trace without clearing previous ones.
 The title lists every currently plotted parameter (`Parameter: X` for one, `Parameters: X, Y, …`
 for several), each one colored to match its trace. The Matplotlib backend shows a real legend
-instead; a legend in the TUI plot can crash the terminal plotting library in some situations, so
+instead, with each parameter's MIB description (PCF_DESCR) after its name when the MIB has one, e.g.
+`CFBA1687 – FC2_1_T_CCD_VAL`; a legend in the TUI plot can crash the terminal plotting library in some situations, so
 the title's coloring is used there instead.
 
 To keep the terminal plot fast, each trace is drawn with at most 1000 points. Long series are

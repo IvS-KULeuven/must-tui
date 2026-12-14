@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Plot
 
+- The Matplotlib legend shows each parameter's MIB description (PCF_DESCR) after its name, e.g.
+  `CFBA1687 – FC2_1_T_CCD_VAL`; a derived parameter shows its own description.
 - Several parameters can be marked in the parameter list: `Space` marks or unmarks the highlighted one (✓, the
   list's border counts them), and the marks stay when the search or group changes. `Ctrl+Y` ("Plot marked
   parameters") plots them. In the list, `a` marks all parameters shown, `c` unmarks them, and `C` removes all

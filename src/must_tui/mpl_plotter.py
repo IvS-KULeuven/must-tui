@@ -25,6 +25,8 @@ class PlotState:
         self.marker = "dot"
         self.points_only = False
         self.labels: list[str] = []
+        self.legend: list[str] = []
+        """Per series its legend entry (name and description); older senders only had `labels`."""
         self.time: list[list[datetime.datetime]] = []
         self.data: list[list[float]] = []
         self.xlimits: tuple[datetime.datetime, datetime.datetime] | None = None
@@ -35,6 +37,7 @@ class PlotState:
         self.marker = payload.get("marker", self.marker)
         self.points_only = payload.get("points_only", self.points_only)
         self.labels = payload.get("labels", self.labels)
+        self.legend = payload.get("legend", self.labels)
         self.time = [
             [datetime.datetime.fromisoformat(timestamp) for timestamp in series]
             for series in payload.get("time", self.time)
@@ -67,7 +70,7 @@ def main() -> int:
         axes.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m-%d %H:%M:%S"))
 
         marker = MARKERS.get(state.marker, ".")
-        for timestamps, values, label in zip(state.time, state.data, state.labels):
+        for timestamps, values, label in zip(state.time, state.data, state.legend):
             linestyle = "None" if state.points_only else "-"
             axes.plot(mdates.date2num(timestamps), values, marker=marker, linestyle=linestyle, label=label)
 

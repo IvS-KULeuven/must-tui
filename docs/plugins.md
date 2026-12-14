@@ -135,7 +135,7 @@ values itself or receives them calibrated, and whether status or text parameters
 | `title` | Shown in the command palette and the help (`F1`). |
 | `run` | Called with a `CommandContext` (below) when the command is chosen. |
 | `help` | Optional: one line, shown under the title in the palette. |
-| `key` | Optional: `"ctrl+<letter>"` or `"f<n>"`. A key must-tui, its widgets or Textual already use is refused with a warning; the command is then only in the palette. Mind the terminal (Ctrl+S, Ctrl+B in tmux) and that F11 is often its full-screen key. |
+| `key` | Optional: `"ctrl+<letter>"` or `"f<n>"`. A key must-tui, its widgets or Textual already use (e.g. `Ctrl+T`, "Plot all matches") is refused with a warning; the command is then only in the palette. Mind the terminal (Ctrl+S, Ctrl+B in tmux) and that F11 is often its full-screen key. |
 
 Every command is in the command palette (`Ctrl+P`, while the main screen shows), and the help (`F1`) lists the active
 plugin's commands with their keys. A plain function runs on a worker thread, so a slow one doesn't freeze the UI; an

@@ -67,7 +67,7 @@ def test_footer_bindings_are_the_same_regardless_of_focus(monkeypatch):
         await pilot.pause()
         shown_with_checkbox_focus = _shown_keys(app)
 
-        assert shown_with_input_focus == shown_with_checkbox_focus == {"f1", "ctrl+q", "ctrl+l", "ctrl+z"}
+        assert shown_with_input_focus == shown_with_checkbox_focus == {"f1", "ctrl+q", "ctrl+l", "ctrl+z", "ctrl+t"}
 
     _run_on_main_screen(monkeypatch, test)
 

@@ -612,7 +612,7 @@ COMMANDS_PLUGIN = """
             return [
                 {"id": "ones", "title": "Select Ones", "help": "Only the ones.", "key": "ctrl+g", "run": self.ones},
                 {"id": "async", "title": "Async command", "key": "f11", "run": self.async_run},
-                {"id": "fails", "title": "Failing command", "key": "ctrl+t", "run": self.fails},
+                {"id": "fails", "title": "Failing command", "key": "ctrl+y", "run": self.fails},
                 {"id": "taken", "title": "Wants Ctrl+Q", "key": "ctrl+q", "run": self.ones},
                 {"id": "bad id'", "title": "Bad id", "run": self.ones},
                 Command(),
@@ -679,7 +679,7 @@ def test_plugin_commands_run_from_their_keys_and_the_palette(monkeypatch, instal
         notifications = []
         app.notify = lambda message, **kwargs: notifications.append((message, kwargs.get("severity")))
         assert list(app.plugin_commands) == ["ones", "async", "fails", "taken", "obj", "dialog-first"]
-        assert app._plugin_command_keys == ["ctrl+g", "f11", "ctrl+t"]  # not ctrl+q: must-tui's own
+        assert app._plugin_command_keys == ["ctrl+g", "f11", "ctrl+y"]  # not ctrl+q: must-tui's own
 
         async def no_metadata(*_args, **_kwargs):
             return []
@@ -711,7 +711,7 @@ def test_plugin_commands_run_from_their_keys_and_the_palette(monkeypatch, instal
         assert plugin_module.calls[-1] == ("async", True, "Ones")
         assert app.group is None and len(shown()) == 3
 
-        await press_and_wait("ctrl+t")
+        await press_and_wait("ctrl+y")
         assert any("'Failing command' failed: There is no parameter group 'No such group'." == message
                    and severity == "error" for message, severity in notifications)
         assert "fails" in app.plugin_commands  # still there: it may work next time

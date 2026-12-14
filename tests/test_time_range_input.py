@@ -512,11 +512,14 @@ class _FakePlotter:
     def set_ylimits(self, ymin, ymax):
         self.ylimits = (ymin, ymax)
 
-    async def update(self, name, timestamps, values, time_range, truncated=False):
+    async def update(self, name, timestamps, values, time_range, truncated=False, redraw=True):
         self.labels.append(name)
         self.time.append(timestamps)
         self.data.append(values)
         self.fetched_ranges.append((time_range, truncated))
+
+    def replot(self):
+        pass
 
 
 def _app_for_reload(monkeypatch, plotted, server_data, during_fetch=None, truncated_names=frozenset()):

@@ -135,12 +135,16 @@ class MatplotlibPlotter:
         values: list[float],
         _time_range: Any,
         truncated: bool = False,  # accepted for the same signature as TimeRangePlotter.update(); not needed here
+        redraw: bool = True,
     ) -> None:
+        """Add a series; with `redraw=False` the state isn't sent yet (call `replot()` after adding several)."""
+
         self.time.append(timestamps)
         self.data.append(values)
         self.labels.append(par_name)
         self.title = plot_title(self.labels)
-        self._send_state()
+        if redraw:
+            self._send_state()
 
     def close(self) -> None:
         if self._stdin is not None:

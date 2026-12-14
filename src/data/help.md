@@ -19,6 +19,9 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
   the current time range.
 - Multiple parameters can be plotted together; each new selection adds a trace without clearing
   previous ones.
+- `Ctrl+T` plots every parameter in the list at once (the search result, or the whole group),
+  except those already plotted, fetching up to 3 at the same time. Not in jump mode; more than 20
+  asks first, more than 200 is refused.
 - A parameter with many samples (e.g. over a long time range) takes a while to load; the line
   above the plot shows how many samples have arrived. `Escape` stops loading: what has arrived is
   plotted, with a warning that the data is incomplete. When the plotted parameters are fetched

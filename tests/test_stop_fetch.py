@@ -148,14 +148,15 @@ def test_escape_stops_a_reload_and_keeps_what_was_not_reloaded(stop_app):
                 await app.plot_parameter(name).wait()
             await pilot.pause()
 
-            # The new range: A reloads in full, B stops after one page, C isn't fetched at all.
+            # The new range, all three fetched at once: A reloads in full, B stops after one page, C gets nothing.
             plan["PAR_A"] = [50]
             plan["PAR_B"] = [5, HANG]
             plan["PAR_C"] = [HANG]
             new_range = TimeRange(START + dt.timedelta(days=1), START + dt.timedelta(days=2))
             app.time_range = new_range
             worker = app.reload_plotted_parameters()
-            await _until(pilot, lambda: "PAR_B (2/3): 5 samples" in app.fetch_progress_text())
+            await _until(pilot, lambda: "1/3 done · PAR_B: 5 samples" in app.fetch_progress_text())
+            assert app.fetch_progress_text().startswith("Reloading 3 parameters: 1/3 done")
             await pilot.press("escape")
             await worker.wait()
             await pilot.pause()

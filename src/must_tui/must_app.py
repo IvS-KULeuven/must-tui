@@ -799,6 +799,35 @@ class ParameterGroupSelect(Select[str]):
         cast(Any, self.app)._update_group_select(self)
 
 
+MARK_PREFIX = "✓ "
+"""Shown before a marked parameter in the parameter list (see `MUSTApp.marked`)."""
+
+
+class ParameterList(OptionList):
+    """The parameter list: an `OptionList` where Space marks the highlighted parameter, to plot several at once.
+
+    Bare keys are fine here (not in the app's BINDINGS): the list is no text field, so nothing is typed. They work
+    while the list has focus, and the footer shows them then. No Ctrl+Shift combinations: most terminals send those
+    as the plain Ctrl key.
+    """
+
+    BINDINGS = [
+        Binding("space", "toggle_mark", "Mark"),
+        Binding("a", "mark_shown(True)", "Mark all shown"),
+        Binding("c", "mark_shown(False)", "Unmark shown"),
+        Binding("C", "clear_marks", "Unmark all"),
+    ]
+
+    def action_toggle_mark(self) -> None:
+        self.app.toggle_mark_highlighted()
+
+    def action_mark_shown(self, mark: bool) -> None:
+        self.app.mark_shown(mark)
+
+    def action_clear_marks(self) -> None:
+        self.app.action_clear_marks()
+
+
 class MainScreen(Screen[None]):
     def on_mount(self) -> None:
         # `switch_screen()` mounts this screen's children (built from `compose()`) in a deferred task, not
@@ -819,7 +848,7 @@ class MainScreen(Screen[None]):
             group_select.display = False  # until a plugin provides groups
             yield group_select
         with Horizontal(id="main-container"):
-            yield OptionList(*app.visible_options(app.options), markup=False, id="parameter-list")
+            yield ParameterList(*app._list_options(app.visible_options(app.options)), markup=False, id="parameter-list")
             with Vertical():
                 with Horizontal(id="info-container"):
                     yield ParameterInfo()
@@ -858,6 +887,7 @@ class MUSTApp(App[None]):
         Binding("ctrl+l", "clear_plot", "Clear Plot"),
         Binding("ctrl+z", "toggle_plot_maximized", "Maximize plot"),
         Binding("ctrl+t", "plot_matches", "Plot all matches"),
+        Binding("ctrl+y", "plot_marked", "Plot marked"),
         # Not shown in the footer, to keep it short -- all still work as keys everywhere, and are listed in
         # the Help dialog (F1).
         Binding("ctrl+j", "toggle_jump", "Toggle Jump Mode", show=False),
@@ -963,6 +993,9 @@ class MUSTApp(App[None]):
         self.jump = False
         self._jump_window_start: int | None = None
         self._current_matches: list[str] = self.options
+        self.marked: dict[str, None] = {}
+        """The marked parameters' MIB names, in the order they were marked (a dict as an ordered set). Space in the
+        parameter list marks/unmarks; Ctrl+Y plots them. Marks stay when the search or group changes."""
         self._search_generation: int = 0
         self.fuzz = False
         self.markers = cycle(self.MARKERS.keys())
@@ -1187,6 +1220,9 @@ class MUSTApp(App[None]):
             self.pars_mapping[f"{name} [{description}]"] = name
 
         self.all_options = sorted(self.pars_mapping.keys())
+        known = set(self.pars_mapping.values())
+        self.marked = {name: None for name in self.marked if name in known}  # e.g. a previous plugin's derived ones
+        self._update_marked_title()
         self.all_search_fields = [self._option_search_fields(opt) for opt in self.all_options]
         self._apply_group_filter()
 
@@ -1209,7 +1245,7 @@ class MUSTApp(App[None]):
         if controls is not None:
             search_input, option_list = controls
             if search_input.value == "":
-                option_list.set_options(self.visible_options(self.options))
+                option_list.set_options(self._list_options(self.visible_options(self.options)))
             else:
                 self.update_search()
         self._update_status_bar()
@@ -1300,6 +1336,114 @@ class MUSTApp(App[None]):
         )
         return [*matches[:MAX_VISIBLE_OPTIONS], hint]
 
+    def _list_options(self, items: list[str | Option]) -> list[str | Option]:
+        """The parameter list's entries for `items` (labels, or the "show all" hint): a marked parameter becomes an
+        `Option` with the mark before its label and the label as id; the others stay plain labels (cheap)."""
+
+        if not self.marked:
+            return items
+        marked, mapping = self.marked, self.pars_mapping
+        return [
+            Option(MARK_PREFIX + item, id=item) if isinstance(item, str) and mapping.get(item) in marked else item
+            for item in items
+        ]
+
+    @staticmethod
+    def _option_label(option: Option) -> str:
+        """The parameter label of a list entry: its id when it has one, else its prompt without the mark."""
+
+        if option.id and option.id != SHOW_ALL_MATCHES_ID:
+            return option.id
+        prompt = str(option.prompt)
+        return prompt.removeprefix(MARK_PREFIX)
+
+    def toggle_mark_highlighted(self) -> None:
+        """Mark or unmark the highlighted parameter (Space in the list), then highlight the next one."""
+
+        controls = self._get_main_controls()
+        if controls is None:
+            return
+        _, option_list = controls
+        index = option_list.highlighted
+        if index is None:
+            return
+        option = option_list.get_option_at_index(index)
+        label = self._option_label(option)
+        name = self.pars_mapping.get(label)
+        if option.id == SHOW_ALL_MATCHES_ID or name is None:
+            return
+        if name in self.marked:
+            del self.marked[name]
+            prompt = label
+        else:
+            self.marked[name] = None
+            prompt = MARK_PREFIX + label
+        option_list.replace_option_prompt_at_index(index, prompt)  # not set_options(): ~3 s for 70k entries
+        if index + 1 < option_list.option_count:
+            option_list.highlighted = index + 1
+        self._update_marked_title(option_list)
+
+    def _update_marked_title(self, option_list: OptionList | None = None) -> None:
+        if option_list is None:
+            controls = self._get_main_controls()
+            if controls is None:
+                return
+            option_list = controls[1]
+        option_list.border_title = f"{len(self.marked)} marked" if self.marked else None
+
+    def mark_shown(self, mark: bool) -> None:
+        """Mark (`a`) or unmark (`c`) every parameter in the list shown now; marks of other parameters stay."""
+
+        controls = self._get_main_controls()
+        if controls is None:
+            return
+        _, option_list = controls
+        changed = 0
+        for index in range(option_list.option_count):
+            option = option_list.get_option_at_index(index)
+            label = self._option_label(option)
+            name = self.pars_mapping.get(label)
+            if option.id == SHOW_ALL_MATCHES_ID or name is None or (name in self.marked) == mark:
+                continue
+            if mark:
+                self.marked[name] = None
+            else:
+                del self.marked[name]
+            option_list.replace_option_prompt_at_index(index, MARK_PREFIX + label if mark else label)
+            changed += 1
+        self._update_marked_title(option_list)
+        verb = "Marked" if mark else "Unmarked"
+        self.notify(f"{verb} {changed} parameter(s) in the list; {len(self.marked)} marked in all.", title="Marks")
+
+    def action_plot_marked(self) -> None:
+        """Plot the marked parameters (in the order they were marked). The marks stay."""
+
+        if not self._main_screen_active():
+            return
+        if not self.marked:
+            self.notify("No parameters are marked: Space in the parameter list marks one.", title="Plot")
+            return
+        self.plot_parameters(list(self.marked))
+
+    def action_clear_marks(self) -> None:
+        """Unmark every marked parameter, also those not in the list shown now."""
+
+        if not self.marked:
+            self.notify("No parameters are marked.", title="Marks")
+            return
+        count = len(self.marked)
+        self.marked = {}
+        self.notify(f"Cleared {count} mark(s).", title="Marks")
+        controls = self._get_main_controls()
+        if controls is None:
+            return
+        _, option_list = controls
+        for index in range(option_list.option_count):
+            option = option_list.get_option_at_index(index)
+            if option.id != SHOW_ALL_MATCHES_ID and str(option.prompt).startswith(MARK_PREFIX):
+                option_list.replace_option_prompt_at_index(index, self._option_label(option))
+        self._update_marked_title(option_list)
+
     def _show_all_current_matches(self) -> None:
         """Replace the truncated option list with the full current match list (catalog or search results).
 
@@ -1317,10 +1461,10 @@ class MUSTApp(App[None]):
 
         option_list.loading = True
         self.notify(f"Loading all {len(matches):,} matches…")
-        self.call_after_refresh(self._finish_showing_all_matches, option_list, matches)
+        self.call_after_refresh(self._finish_showing_all_matches, option_list, self._list_options(matches))
 
     @staticmethod
-    def _finish_showing_all_matches(option_list: OptionList, matches: list[str]) -> None:
+    def _finish_showing_all_matches(option_list: OptionList, matches: list[str | Option]) -> None:
         option_list.set_options(matches)
         option_list.loading = False
 
@@ -2189,7 +2333,9 @@ class MUSTApp(App[None]):
         """The keys a plugin command can't have: those of must-tui, of the widgets it uses, and of Textual."""
 
         keys = {App.COMMAND_PALETTE_BINDING}
-        for owner in (App, MUSTApp, TimeRangePlotter, TimeRangeInput, Input, OptionList, Select, Checkbox, Button):
+        for owner in (
+            App, MUSTApp, TimeRangePlotter, TimeRangeInput, Input, OptionList, ParameterList, Select, Checkbox, Button
+        ):
             for binding in Binding.make_bindings(owner.BINDINGS):
                 keys.update(key.strip() for key in binding.key.split(","))
         return keys
@@ -2230,6 +2376,15 @@ class MUSTApp(App[None]):
             "Plot all matches",
             "Plot every parameter in the parameter list: the search result, or the whole group (Ctrl+T)",
             self.action_plot_matches,
+        )
+        yield SystemCommand(
+            "Plot marked parameters",
+            "Plot the parameters marked with Space in the parameter list (Ctrl+Y)",
+            self.action_plot_marked,
+        )
+        yield SystemCommand(
+            "Clear marks", "Unmark all marked parameters, also those not shown (C in the parameter list)",
+            self.action_clear_marks,
         )
         if self.plugin is None:
             return
@@ -2363,7 +2518,7 @@ class MUSTApp(App[None]):
             return
 
         log.debug(f"{event.option=}")
-        par_name = event.option.prompt
+        par_name = self._option_label(event.option)
         mib_name = self.pars_mapping.get(par_name)
         log.debug(f"{par_name=}, {mib_name=}")
         try:
@@ -2383,7 +2538,7 @@ class MUSTApp(App[None]):
             return
 
         log.debug(f"{event.option=}")
-        par_name = event.option.prompt
+        par_name = self._option_label(event.option)
         mib_name = self.pars_mapping.get(par_name)
         log.debug(f"{par_name=}, {mib_name=}")
         if mib_name:
@@ -2439,7 +2594,7 @@ class MUSTApp(App[None]):
             option_list.loading = False
             if not self.jump:
                 self._current_matches = self.options
-                option_list.set_options(self.visible_options(self.options))
+                option_list.set_options(self._list_options(self.visible_options(self.options)))
             return
 
         option_list.loading = True
@@ -2493,7 +2648,7 @@ class MUSTApp(App[None]):
         else:
             matches = [options[idx] for idx in indices]
             self._current_matches = matches
-            option_list.set_options(self.visible_options(matches))
+            option_list.set_options(self._list_options(self.visible_options(matches)))
 
     def _jump_to_index(self, option_list: OptionList, idx: int) -> None:
         """Highlight option `idx`, showing a window of the sorted list around it instead of the whole list."""
@@ -2503,10 +2658,10 @@ class MUSTApp(App[None]):
         if not (
             start is not None
             and 0 <= idx - start < option_list.option_count
-            and option_list.get_option_at_index(idx - start).prompt == self.options[idx]
+            and self._option_label(option_list.get_option_at_index(idx - start)) == self.options[idx]
         ):
             start = max(0, min(idx - MAX_VISIBLE_OPTIONS // 2, len(self.options) - MAX_VISIBLE_OPTIONS))
-            option_list.set_options(self.options[start : start + MAX_VISIBLE_OPTIONS])
+            option_list.set_options(self._list_options(self.options[start : start + MAX_VISIBLE_OPTIONS]))
             self._jump_window_start = start
         option_list.highlighted = idx - start
 

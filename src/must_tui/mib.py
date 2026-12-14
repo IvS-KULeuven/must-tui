@@ -126,14 +126,13 @@ def parse_vdf_lines(lines: Iterable[str]) -> dict[str, str] | None:
     return None
 
 
-async def _main() -> None:
+async def _main(pcf_path: Path) -> None:
     from egse.env import setup_env
     from pcot import get_camera_setup
     from pcot.setup import load_setup
 
     setup_env()
 
-    pcf_path = Path(__file__).parent.parent / "data" / "mib" / "pcf.dat"
     with Timer():
         pcf_content = await read_pcf(pcf_path)
 
@@ -159,4 +158,8 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(_main())
+    import sys
+
+    if len(sys.argv) != 2:
+        sys.exit("usage: python -m must_tui.mib <path to pcf.dat>")
+    asyncio.run(_main(Path(sys.argv[1]).expanduser()))

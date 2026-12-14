@@ -75,8 +75,8 @@ def test_profile_reads_mib_source_and_max_age():
 def test_profile_mib_as_a_plain_string_and_env_override(monkeypatch):
     config = {"missions": {"ariel": {"data_provider": "ARIEL", "mib": "https://x/pcf.dat"}}}
     assert profile_from_config(config).mib_sources == (MibSourceSpec("https://x/pcf.dat"),)
-    monkeypatch.setenv("MUST_TUI_MIB_SOURCE", "bundled; /other")
-    assert [spec.source for spec in profile_from_config(config).mib_sources] == ["bundled", "/other"]
+    monkeypatch.setenv("MUST_TUI_MIB_SOURCE", "/base; /other")
+    assert [spec.source for spec in profile_from_config(config).mib_sources] == ["/base", "/other"]
 
 
 def test_legacy_profile_reads_a_top_level_mib():
@@ -84,10 +84,10 @@ def test_legacy_profile_reads_a_top_level_mib():
 
 
 def test_profile_reads_a_list_of_mib_sources_in_order():
-    mib = ["bundled", {"source": "https://x/mib.zip", "max_age_hours": 6}]
+    mib = ["/base", {"source": "https://x/mib.zip", "max_age_hours": 6}]
     prof = profile_from_config({"missions": {"plato": {"data_provider": "PLATO", "mib": mib}}})
     assert prof.mib_sources == (
-        MibSourceSpec("bundled"),
+        MibSourceSpec("/base"),
         MibSourceSpec("https://x/mib.zip", datetime.timedelta(hours=6)),
     )
 
@@ -144,18 +144,27 @@ def test_missing_local_source_warns_and_has_no_mib_for_another_mission(tmp_path)
     assert "Could not read the MIB" in result.warning
 
 
-def test_no_source_uses_the_bundled_pcf_only_for_its_own_mission():
-    assert load(profile(None)).origin == "none"
-    bundled = load(profile(None, data_provider="PLATO"))
-    assert bundled.origin == "bundled"
-    assert len(bundled.pcf) > 1000
-    assert bundled.warning is None
+@pytest.mark.parametrize("data_provider", ["ARIEL", "PLATO"])
+def test_no_source_means_no_mib_for_any_mission(data_provider):
+    result = load(profile(None, data_provider=data_provider))
+    assert result.origin == "none"
+    assert result.pcf == {}
+    assert result.warning is None
 
 
-def test_failing_source_falls_back_to_the_bundled_pcf_for_its_own_mission(tmp_path):
+def test_failing_source_means_no_mib_also_for_plato(tmp_path):
     result = load(profile(str(tmp_path / "missing.dat"), data_provider="PLATO"))
-    assert result.origin == "bundled"
-    assert result.warning
+    assert result.origin == "none"
+    assert result.pcf == {}
+    assert "missing.dat" in result.warning
+
+
+def test_the_removed_bundled_source_is_a_warning(tmp_path):
+    (tmp_path / "pcf.dat").write_bytes(PCF_V1)
+    result = load(profile("bundled", str(tmp_path / "pcf.dat"), data_provider="PLATO"))
+    assert result.origin == "local"
+    assert len(result.pcf) == 2
+    assert "no longer bundles a PCF" in result.warning
 
 
 def test_unsupported_scheme_is_a_warning():
@@ -299,24 +308,11 @@ def test_several_sources_are_merged_with_the_last_one_winning(tmp_path):
     assert result.warning is None
 
 
-def test_bundled_as_a_source_under_a_partial_mib(tmp_path):
-    bundled_names = set(load(profile(None, data_provider="PLATO")).pcf)
-    some_name = sorted(bundled_names)[0]
-    (tmp_path / "pcf.dat").write_text(pcf_line(some_name, "OVERRIDDEN") + pcf_line("NEW00001", "NEW"))
-
-    # works for any data provider when asked for explicitly
-    result = load(profile("bundled", str(tmp_path / "pcf.dat")))
-
-    assert result.origin == "bundled+local"
-    assert set(result.pcf) == bundled_names | {"NEW00001"}
-    assert result.pcf[some_name]["description"] == "OVERRIDDEN"
-
-
 def test_a_failing_source_among_several_is_a_warning_and_the_others_still_load(tmp_path):
     (tmp_path / "pcf.dat").write_bytes(PCF_V1)
     result = load(profile(str(tmp_path / "missing.dat"), str(tmp_path / "pcf.dat"), data_provider="PLATO"))
 
-    assert result.origin == "local"  # the bundled PCF is not added as a fallback: one source did load
+    assert result.origin == "local"
     assert len(result.pcf) == 2
     assert "missing.dat" in result.warning
 
@@ -562,25 +558,27 @@ def test_mib_overview_counts_overrides_per_source(tmp_path):
 
 
 def test_mib_info_markdown_for_merged_sources(tmp_path):
+    (tmp_path / "base").mkdir()
+    (tmp_path / "base" / "pcf.dat").write_bytes(PCF_V2)
     (tmp_path / "pcf.dat").write_bytes(PCF_V1)
     (tmp_path / "vdf.dat").write_bytes(VDF)
-    prof = profile("bundled", str(tmp_path))
+    prof = profile(str(tmp_path / "base"), str(tmp_path))
     text = mib_source.mib_info_markdown(prof, load(prof))
 
     assert "| Mission | ariel (data provider `ARIEL`) |" in text
     assert "the later source wins" in text
-    assert "## 1. bundled" in text
+    assert f"## 1. {tmp_path / 'base'}" in text
     assert f"## 2. {tmp_path}" in text
-    assert "unknown (no `vdf.dat`)" in text  # the bundled PCF
+    assert "unknown (no `vdf.dat`)" in text  # base has no vdf.dat
     assert "comment `PLATO Payload MAIN Branch`" in text and "issue `54200`" in text
     assert "Overrides earlier sources" in text
 
 
-def test_mib_info_markdown_explains_the_fallback_and_shows_the_warning(tmp_path):
+def test_mib_info_markdown_shows_the_warning_of_a_failing_source(tmp_path):
     prof = profile(str(tmp_path / "missing.dat"), data_provider="PLATO")
     text = mib_source.mib_info_markdown(prof, load(prof))
-    assert "None of the configured sources could be loaded" in text
-    assert "missing.dat" in text
+    assert "none — the parameter info panel stays empty" in text
+    assert "Could not read the MIB" in text and "missing.dat" in text
 
 
 def test_mib_info_markdown_without_any_mib():

@@ -155,15 +155,14 @@ The parameter info panel and the descriptions in the parameter list come from th
   `~/.cache/must-tui/mib/<mission>/` and used until it is older than `max_age_hours` (default 24). must-tui then
   starts with that copy and fetches a new one in the background. When the download fails, it keeps using the
   copy it has, with a warning.
-- **`bundled`**: the PCF that comes with must-tui (PLATO's).
 
 `mib` can also be a list of sources. They are merged in that order: for a parameter that is in several of them, the
-last one wins. For example, a newer MIB that only covers part of the parameters, on top of the bundled one:
+last one wins. For example, a newer MIB that only covers part of the parameters, on top of a complete one:
 
 ```json
 "plato": {
 	"data_provider": "PLATO",
-	"mib": ["bundled", "~/data/MIB-5.2/PLATO_TMTCICD_AnnexD_MIB.zip"]
+	"mib": ["~/data/MIB-5.2/PLATO_TMTCICD_AnnexD_MIB.zip", "~/data/partial-mib/pcf.dat"]
 }
 ```
 
@@ -178,11 +177,12 @@ to the `pcf.dat`, when there is one), how many entries it has, how many of them 
 (and in which fields they differ), how many a later source replaces, and any warning.
 
 `F5` (refresh the parameter cache) and `Ctrl+R` (reset it) also fetch the MIB again. The status bar shows how
-many PCF entries are loaded and where they came from (`local`, `downloaded`, `cache`, `bundled` or `none`; e.g.
-`bundled+local` for two sources).
+many PCF entries are loaded and where they came from (`local`, `downloaded`, `cache` or `none`; e.g.
+`cache+local` for two sources).
 
-Without a MIB the app still works, but shows no parameter info and only MUST's own descriptions. For PLATO,
-must-tui still bundles a copy of its PCF, used when no source is set or none of the sources can be read.
+Without a MIB the app still works, but shows no parameter info and only MUST's own descriptions. must-tui doesn't
+come with a MIB (it used to bundle an old PLATO PCF of unknown version); a `bundled` source is ignored with a
+warning.
 
 A config file without a `missions` section (the format of must-tui 0.6 and earlier) still works: it uses the
 top-level `data_provider`, or `PLATO` when that is missing. That fallback is deprecated and logs a warning.

@@ -10,12 +10,11 @@ one by one and merged in order: for a parameter in several sources, the last one
   `$XDG_CACHE_HOME/must-tui/mib/<mission>/<hash of the source>/pcf.dat` (with `meta.json`) and used until it is
   older than the source's `max_age`; then it is fetched again (conditionally, with the ETag / Last-Modified of the
   copy). When that fails, the cached copy keeps being used, with a warning.
-- **`bundled`**: the PCF bundled with must-tui (PLATO's), e.g. as the base under a newer, partial MIB.
 - **Other schemes** can be added with `register_mib_fetcher()` (e.g. by a mission plugin, or later `sftp://`).
 
-Without sources, or when none of them can be loaded, the bundled PCF is used, but only for the
-`BUNDLED_MIB_DATA_PROVIDER` (it is that mission's MIB); otherwise there is no MIB, which only means the parameter
-info panel and the descriptions stay empty.
+Without sources, or when none of them can be loaded, there is no MIB, which only means the parameter info panel and
+the descriptions stay empty. must-tui no longer bundles a PCF: the one it used to bundle was an old PLATO MIB of
+unknown origin and version.
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ import asyncio
 import collections
 import datetime
 import hashlib
-import importlib.resources
 import io
 import json
 import os
@@ -44,10 +42,6 @@ from must_tui.profile import MibSourceSpec, MissionProfile
 
 PCF_FILE_NAME = "pcf.dat"
 VDF_FILE_NAME = "vdf.dat"
-
-BUNDLED_MIB_DATA_PROVIDER = "PLATO"
-"""The data provider whose PCF is bundled with must-tui (`must_tui/data/mib/pcf.dat`), used when no MIB source is
-configured or loadable. To be removed together with the bundled file."""
 
 MIB_FETCH_TIMEOUT = aiohttp.ClientTimeout(total=300, sock_connect=30, sock_read=60)
 """Timeout for downloading the MIB: a PCF is a few MB, an archive of the whole MIB can be larger."""
@@ -76,8 +70,8 @@ class MibLoadResult:
     pcf: dict[str, dict] = field(default_factory=dict)
     """`read_pcf()`'s `"pcf"` part: MIB name → PCF fields. Empty when there is no MIB."""
     origin: str = "none"
-    """`"local"` (read from a local source), `"downloaded"`, `"cache"`, `"bundled"` or `"none"`; for a merged result
-    the origins of the parts that loaded, joined with `+` (e.g. `"bundled+local"`)."""
+    """`"local"` (read from a local source), `"downloaded"`, `"cache"` or `"none"`; for a merged result the origins
+    of the parts that loaded, joined with `+` (e.g. `"cache+local"`)."""
     source: str | None = None
     """The configured source (one source only), or `None`."""
     fetched_at: datetime.datetime | None = None
@@ -97,8 +91,6 @@ class MibLoadResult:
     """The MIB's `vdf.dat` version record (see `mib.parse_vdf_lines()`), when the source has one."""
     loaded_at: datetime.datetime | None = None
     """When `load_mib_async()` produced this result, UTC."""
-    fallback: bool = False
-    """The bundled PCF was used because no source is configured or none of them loaded."""
 
 
 _FETCHERS: dict[str, MibFetcher] = {}
@@ -317,34 +309,8 @@ async def _load_cached(cache_dir: Path) -> dict[str, dict]:
     return await asyncio.to_thread(parse_pcf_bytes, (cache_dir / PCF_FILE_NAME).read_bytes())
 
 
-BUNDLED_SOURCE = "bundled"
-"""The source name of the PCF bundled with must-tui."""
-
-
-def _bundled_pcf_path():
-    return importlib.resources.files("must_tui").joinpath("data/mib/pcf.dat")
-
-
-async def _read_bundled() -> dict[str, dict]:
-    return (await read_pcf(_bundled_pcf_path()))["pcf"]
-
-
-def _bundled_result(pcf: dict[str, dict], source: str | None) -> MibLoadResult:
-    """A result for the bundled PCF (it has no `vdf.dat`, so no version)."""
-
-    return MibLoadResult(pcf=pcf, origin="bundled", source=source, location=str(_bundled_pcf_path()))
-
-
-async def _load_fallback(profile: MissionProfile) -> dict[str, dict]:
-    """The bundled PCF for its own mission (`BUNDLED_MIB_DATA_PROVIDER`), else nothing."""
-
-    if profile.data_provider.upper() != BUNDLED_MIB_DATA_PROVIDER:
-        return {}
-    try:
-        return await _read_bundled()
-    except Exception as exc:  # optional data: a broken install shouldn't stop the app
-        logger.warning(f"Could not load the bundled {PCF_FILE_NAME}: {exc}")
-        return {}
+REMOVED_BUNDLED_SOURCE = "bundled"
+"""The source name of the PCF that must-tui used to bundle; it now gives a warning saying it was removed."""
 
 
 def _failed(source: str, warning: str) -> MibLoadResult:
@@ -382,11 +348,12 @@ async def _load_source(
     """Load one source (see the module docstring). On failure: an empty result with a `warning`, never raises."""
 
     source = spec.source
-    if source.lower() == BUNDLED_SOURCE:
-        try:
-            return _bundled_result(await _read_bundled(), source)
-        except Exception as exc:
-            return _failed(source, f"Could not load the bundled {PCF_FILE_NAME}: {exc}")
+    if source.lower() == REMOVED_BUNDLED_SOURCE:
+        return _failed(
+            source,
+            f"MIB source '{source}': must-tui no longer bundles a PCF (it was an old MIB of unknown version). "
+            "Remove it from mib in the config file and point mib at your mission's MIB.",
+        )
 
     scheme = _scheme(source)
     if scheme in ("", "file"):
@@ -476,7 +443,7 @@ async def load_mib_async(
 
     Returns:
         With one source, that source's result; with several, the merged result with the per-source results in
-        `parts`. When no source loads (or none is configured), the bundled fallback (see `_load_fallback()`).
+        `parts`. When no source loads (or none is configured), a result with an empty `pcf` and origin `"none"`.
     """
 
     parts = [
@@ -487,16 +454,12 @@ async def load_mib_async(
 
     now = _utc_now()
     if not loaded:
-        pcf = await _load_fallback(profile)
         return MibLoadResult(
-            pcf=pcf,
-            origin="bundled" if pcf else "none",
+            origin="none",
             source=parts[0].source if len(parts) == 1 else None,
             warning="\n".join(warnings) or None,
             parts=parts if len(parts) > 1 else [],
-            location=str(_bundled_pcf_path()) if pcf else None,
             loaded_at=now,
-            fallback=bool(pcf),
         )
     if len(parts) == 1:
         parts[0].loaded_at = now
@@ -556,7 +519,7 @@ class MibSourceOverview:
 def mib_overview(result: MibLoadResult) -> list[MibSourceOverview]:
     """Per source (in merge order): its entries and how they override, or are overridden by, the other sources.
 
-    For a single source (or the bundled fallback) that is one entry; sources that failed to load are included with
+    For a single source that is one entry; sources that failed to load are included with
     0 entries.
     """
 
@@ -607,7 +570,6 @@ _ORIGIN_DESCRIPTIONS = {
     "local": "local file, read at startup",
     "downloaded": "downloaded",
     "cache": "cached copy of a download",
-    "bundled": "bundled with must-tui",
     "none": "not loaded",
 }
 
@@ -642,13 +604,7 @@ def mib_info_markdown(profile: MissionProfile, result: MibLoadResult) -> str:
         )
     )
 
-    if result.fallback:
-        if profile.mib_sources:
-            lines.append("None of the configured sources could be loaded, so the PCF bundled with must-tui is used.")
-        else:
-            lines.append("No MIB source is configured for this mission, so the PCF bundled with must-tui is used.")
-        lines.append("")
-    elif not profile.mib_sources and not result.pcf:
+    if not profile.mib_sources:
         lines.append("No MIB source is configured for this mission: set mib in its entry of the config file.")
         lines.append("")
 
@@ -662,7 +618,7 @@ def mib_info_markdown(profile: MissionProfile, result: MibLoadResult) -> str:
 
     for item in overview:
         part = item.result
-        title = part.source or "bundled (fallback)"
+        title = part.source or "–"
         lines.append(f"## {item.position}. {title}" if len(overview) > 1 else f"## {title}")
         lines.append("")
         rows = [("Type", _ORIGIN_DESCRIPTIONS.get(part.origin, part.origin) + (" (stale)" if part.stale else ""))]
@@ -697,12 +653,6 @@ def mib_info_markdown(profile: MissionProfile, result: MibLoadResult) -> str:
         if part.warning:
             rows.append(("Warning", part.warning))
         lines.extend(_table(rows))
-
-    if result.warning and not result.parts and result.fallback:
-        lines.append("## Warning")
-        lines.append("")
-        lines.append(result.warning)
-        lines.append("")
 
     lines.append(
         "Press F5 to fetch remote sources again. The sources are set with mib in the mission's entry of the "

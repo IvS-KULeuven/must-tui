@@ -83,7 +83,7 @@ class MibSourceSpec:
     """One configured MIB source."""
 
     source: str
-    """A local path, a URL, or `bundled` (see `must_tui.mib_source`)."""
+    """A local path or a URL (see `must_tui.mib_source`)."""
     max_age: datetime.timedelta = DEFAULT_MIB_MAX_AGE
     """How long a downloaded copy is used before it is fetched again (remote sources only)."""
 

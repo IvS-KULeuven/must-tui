@@ -1050,7 +1050,7 @@ class MUSTApp(App[None]):
         """Load the MIB again (from its source, or a fresh cached copy unless `force_refresh`), in the background."""
 
         if not self.profile.mib_sources:
-            return  # nothing to refresh: the bundled MIB (or none)
+            return  # nothing to refresh: no MIB source configured
         result = await load_mib_async(self.profile, force_refresh=force_refresh)
         if result.warning:
             self.notify(result.warning, title="MIB", severity="warning")

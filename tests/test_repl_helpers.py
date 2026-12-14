@@ -10,7 +10,7 @@ Wrapper behavior:
 get_parameter_names_async:
 - Cache-based matching works (case-insensitive regex)
 - Invalid regex falls back to literal search
-- Also searches PCF description_2 field from the bundled MIB
+- Also searches the PCF description_2 field of the MIB
 - Falls back to MIB description when MUST description is empty or equals the parameter name
 - Non-cache path deduplicates parameter names across providers
 - Result ordering is sorted by parameter name

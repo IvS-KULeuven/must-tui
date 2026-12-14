@@ -90,6 +90,14 @@ line above the plot shows the progress, **Escape** stops, and one notification s
 than 20 new parameters it asks first, and more than 200 are refused (refine the search). It doesn't work in jump
 mode, where the list isn't filtered. Picking a single parameter meanwhile doesn't cancel it.
 
+When the parameters you want aren't one search, mark them: with the parameter list focused, **Space** marks the
+highlighted parameter (shown with a ✓, and the list's border counts the marked ones) and moves on to the next;
+Space again unmarks it. Marks stay while you change the search or the group. **Ctrl+Y** ("Plot marked
+parameters", also in the command palette) plots the marked parameters in the order you marked them, the same way
+as Ctrl+T. The marks stay after plotting. More keys while the parameter list has focus (the footer shows them
+then): **a** marks every parameter in the list shown, **c** unmarks those, and **C** (Shift+C) removes all marks,
+also those of parameters not in the list shown ("Clear marks" in the command palette does the same).
+
 ### Parameter Info
 
 The upper-centre panel shows technical details read from the **PCF file of the MIB** for the
@@ -302,6 +310,7 @@ regardless of where focus is:
 | `Ctrl+L` | Clear all traces from the plot |
 | `Ctrl+Z` | Maximize the plot and its controls, hiding everything else; press again to restore |
 | `Ctrl+T` | Plot all parameters in the list: the search result, or the whole group |
+| `Ctrl+Y` | Plot the marked parameters (Space marks/unmarks one in the parameter list) |
 | `Ctrl+J` | Toggle between **Filter** and **Jump** search mode |
 | `F2` | Toggle plot backend between TUI (built-in) and Matplotlib |
 | `F3` | Cycle plot marker style (Braille → SD → HD → Dot) |
@@ -312,7 +321,7 @@ regardless of where focus is:
 | `F7` | Toggle between lines connecting the samples and the samples only (points), in both plot backends |
 | `F8` | Mute / unmute informational notifications, e.g. during a live demo; warnings and errors still show |
 
-Only the first five (`F1`, `Ctrl+Q`, `Ctrl+L`, `Ctrl+Z`, `Ctrl+T`) are shown in the footer, to keep it short;
+Only the first six (`F1`, `Ctrl+Q`, `Ctrl+L`, `Ctrl+Z`, `Ctrl+T`, `Ctrl+Y`) are shown in the footer, to keep it short;
 the rest still work exactly the same, they're just not advertised there. The full table — generated
 from the same bindings the app actually uses, so it can't go out of date — is always available by
 pressing `F1`.

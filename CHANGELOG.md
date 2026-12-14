@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Plot
 
+- Several parameters can be marked in the parameter list: `Space` marks or unmarks the highlighted one (✓, the
+  list's border counts them), and the marks stay when the search or group changes. `Ctrl+Y` ("Plot marked
+  parameters") plots them. In the list, `a` marks all parameters shown, `c` unmarks them, and `C` removes all
+  marks ("Clear marks" in the command palette too).
 - `Ctrl+T` ("Plot all matches", also in the command palette) plots every parameter in the parameter list at once:
   the search result, or the whole parameter group. Parameters already plotted are skipped; more than 20 asks
   first, more than 200 is refused. Not in jump mode. A plugin command can no longer use `Ctrl+T`.

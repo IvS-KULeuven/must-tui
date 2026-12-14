@@ -345,3 +345,183 @@ def test_switching_plugin_cancels_a_batch_with_its_derived_parameters(plot_app):
             assert "DER_1" not in state["requests"]
 
     asyncio.run(main())
+
+
+# --- marking parameters (Space) and plotting the marked ones (Ctrl+Y) ---------------------------------------------
+
+
+def _prompts(app):
+    _, option_list = app._get_main_controls()
+    prompts = [str(option_list.get_option_at_index(i).prompt) for i in range(option_list.option_count)]
+    return [prompt.removesuffix(" [no description]") for prompt in prompts]
+
+
+async def _mark(app, pilot, index):
+    _, option_list = app._get_main_controls()
+    option_list.focus()
+    option_list.highlighted = index
+    await pilot.press("space")
+    await pilot.pause()
+
+
+def test_space_marks_and_unmarks_the_highlighted_parameter(plot_app):
+    app = plot_app[0]
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)  # sorted: FC2_1_T_CCD_VAL, FC2_1_T_HK_P_VAL, FC2_2_…, FC2_3_…
+            _, option_list = app._get_main_controls()
+            await _mark(app, pilot, 2)
+
+            assert list(app.marked) == ["FC2_2_T_CCD_VAL"]
+            assert _prompts(app)[2] == "✓ FC2_2_T_CCD_VAL"
+            assert option_list.highlighted == 3  # on to the next one
+            assert option_list.border_title == "1 marked"
+
+            await _mark(app, pilot, 2)
+            assert app.marked == {} and _prompts(app)[2] == "FC2_2_T_CCD_VAL" and not option_list.border_title
+
+    asyncio.run(main())
+
+
+def test_marks_stay_across_searches_and_ctrl_y_plots_them_in_marking_order(plot_app):
+    app, _plan, _delay, _fail, _state, notifications = plot_app
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)
+            await _search(app, pilot, "FC2_3")
+            await _mark(app, pilot, 0)
+            await _search(app, pilot, "HK_P")
+            await _mark(app, pilot, 0)
+            await _search(app, pilot, "T_CCD")
+            assert _prompts(app) == ["FC2_1_T_CCD_VAL", "FC2_2_T_CCD_VAL", "✓ FC2_3_T_CCD_VAL"]
+
+            await pilot.press("ctrl+y")
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+            assert app.plot_widget.labels == ["FC2_3_T_CCD_VAL", "FC2_1_T_HK_P_VAL"]
+            assert notifications[-1] == ("Plotted 2 of 2 parameter(s).", "information")
+            assert list(app.marked) == ["FC2_3_T_CCD_VAL", "FC2_1_T_HK_P_VAL"]  # the marks stay
+
+    asyncio.run(main())
+
+
+def test_ctrl_y_without_marks_says_how_to_mark(plot_app):
+    app, _plan, _delay, _fail, state, notifications = plot_app
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)
+            await pilot.press("ctrl+y")
+            await pilot.pause()
+            assert "Space in the parameter list" in notifications[-1][0]
+            assert state["requests"] == []
+
+    asyncio.run(main())
+
+
+def test_selecting_a_marked_parameter_picks_that_parameter(plot_app, monkeypatch):
+    app = plot_app[0]
+    picked = []
+
+    async def no_metadata(*_args, **_kwargs):
+        return []
+
+    async def record_plot(_self, name):
+        picked.append(name)
+
+    monkeypatch.setattr(must_app, "get_parameter_metadata", no_metadata)
+    monkeypatch.setattr(must_app.MUSTApp, "_plot_parameter", record_plot)
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)
+            await _mark(app, pilot, 2)
+            _, option_list = app._get_main_controls()
+            option_list.highlighted = 2
+            await pilot.press("enter")
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            assert app.selected_parameter == "FC2_2_T_CCD_VAL" and picked == ["FC2_2_T_CCD_VAL"]
+
+    asyncio.run(main())
+
+
+def test_clear_marks_and_marks_of_parameters_that_are_gone(plot_app):
+    app = plot_app[0]
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)
+            await _mark(app, pilot, 0)
+            await _mark(app, pilot, 1)
+            app.action_clear_marks()
+            await pilot.pause()
+            assert app.marked == {} and not any(prompt.startswith("✓") for prompt in _prompts(app))
+            _, option_list = app._get_main_controls()
+            assert not option_list.border_title
+
+            await _mark(app, pilot, 0)
+            await _mark(app, pilot, 1)
+            app._apply_parameter_catalog({name: {"description": ""} for name in CATALOG if name != "FC2_1_T_CCD_VAL"})
+            await pilot.pause()
+            assert list(app.marked) == ["FC2_1_T_HK_P_VAL"] and option_list.border_title == "1 marked"
+            assert _prompts(app)[0] == "✓ FC2_1_T_HK_P_VAL"
+
+            titles = [command.title for command in app.get_system_commands(app.screen)]
+            assert "Plot marked parameters" in titles and "Clear marks" in titles
+
+    asyncio.run(main())
+
+
+def test_list_keys_a_marks_shown_c_unmarks_shown_shift_c_unmarks_all(plot_app):
+    app, _plan, _delay, _fail, _state, notifications = plot_app
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)
+            await _search(app, pilot, "HK_P")
+            await _mark(app, pilot, 0)
+            await _search(app, pilot, "T_CCD")
+            _, option_list = app._get_main_controls()
+            option_list.focus()
+
+            await pilot.press("a")
+            await pilot.pause()
+            assert len(app.marked) == 4 and all(prompt.startswith("✓ ") for prompt in _prompts(app))
+            assert notifications[-1] == ("Marked 3 parameter(s) in the list; 4 marked in all.", "information")
+            assert option_list.border_title == "4 marked"
+
+            await pilot.press("c")
+            await pilot.pause()
+            assert list(app.marked) == ["FC2_1_T_HK_P_VAL"]  # not in the list shown: still marked
+            assert not any(prompt.startswith("✓") for prompt in _prompts(app))
+            assert notifications[-1] == ("Unmarked 3 parameter(s) in the list; 1 marked in all.", "information")
+
+            await pilot.press("a")
+            await pilot.press("C")  # Shift+C: all of them
+            await pilot.pause()
+            assert app.marked == {} and notifications[-1] == ("Cleared 4 mark(s).", "information")
+            assert not any(prompt.startswith("✓") for prompt in _prompts(app)) and not option_list.border_title
+            await _search(app, pilot, "HK_P")  # the one that wasn't shown is unmarked too
+            assert _prompts(app) == ["FC2_1_T_HK_P_VAL"]
+
+    asyncio.run(main())
+
+
+def test_list_keys_dont_act_while_typing_in_the_search(plot_app):
+    app = plot_app[0]
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)
+            search_input, _ = app._get_main_controls()
+            search_input.focus()
+            await pilot.press("a", "c", "C", "space")
+            await pilot.pause()
+            assert search_input.value == "acC " and app.marked == {}
+
+    asyncio.run(main())

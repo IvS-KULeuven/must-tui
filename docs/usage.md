@@ -83,6 +83,13 @@ A parameter with many samples (e.g. over a long time range) is fetched in pages;
 shows how many samples have arrived. Press **Escape** to stop: the samples fetched so far are plotted, with a
 warning that the data is incomplete (panning or zooming fetches it again).
 
+To plot several parameters in one go, narrow the list down (a search, a parameter group, or both) and press
+**Ctrl+T** ("Plot all matches", also in the command palette, `Ctrl+P`): every parameter in the list is fetched
+and plotted, apart from those already plotted. Up to 3 parameters are fetched from MUST at the same time; the
+line above the plot shows the progress, **Escape** stops, and one notification sums up the result. With more
+than 20 new parameters it asks first, and more than 200 are refused (refine the search). It doesn't work in jump
+mode, where the list isn't filtered. Picking a single parameter meanwhile doesn't cancel it.
+
 ### Parameter Info
 
 The upper-centre panel shows technical details read from the **PCF file of the MIB** for the
@@ -294,6 +301,7 @@ regardless of where focus is:
 | `Ctrl+Q` | Quit the application |
 | `Ctrl+L` | Clear all traces from the plot |
 | `Ctrl+Z` | Maximize the plot and its controls, hiding everything else; press again to restore |
+| `Ctrl+T` | Plot all parameters in the list: the search result, or the whole group |
 | `Ctrl+J` | Toggle between **Filter** and **Jump** search mode |
 | `F2` | Toggle plot backend between TUI (built-in) and Matplotlib |
 | `F3` | Cycle plot marker style (Braille → SD → HD → Dot) |
@@ -304,7 +312,7 @@ regardless of where focus is:
 | `F7` | Toggle between lines connecting the samples and the samples only (points), in both plot backends |
 | `F8` | Mute / unmute informational notifications, e.g. during a live demo; warnings and errors still show |
 
-Only the first four (`F1`, `Ctrl+Q`, `Ctrl+L`, `Ctrl+Z`) are shown in the footer, to keep it short;
+Only the first five (`F1`, `Ctrl+Q`, `Ctrl+L`, `Ctrl+Z`, `Ctrl+T`) are shown in the footer, to keep it short;
 the rest still work exactly the same, they're just not advertised there. The full table — generated
 from the same bindings the app actually uses, so it can't go out of date — is always available by
 pressing `F1`.

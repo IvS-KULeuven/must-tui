@@ -470,6 +470,15 @@ NAVIGATION_DEBOUNCE = 0.3
 RELOAD_NOTICE_DELAY = 1.0
 """Seconds a reload may take before "Reloading…" is shown; a quicker one only shows its result, one notification."""
 
+MAX_PARALLEL_FETCHES = 3
+"""How many parameters are fetched from MUST at the same time. MUST link documents no limit; kept small on purpose."""
+
+PLOT_MATCHES_CONFIRM = 20
+"""Plotting all matches asks first when there are more than this many new parameters."""
+
+MAX_PLOT_MATCHES = 200
+"""Plotting all matches refuses more than this many new parameters: refine the search or pick a group instead."""
+
 
 PLOT_TIME_TICKS = 5
 """Number of labelled ticks on the TUI plot's time axis, both ends included (plotext's own default count)."""
@@ -628,8 +637,12 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
         values: list[float],
         time_range: TimeRange | None,
         truncated: bool = False,
+        redraw: bool = True,
     ) -> None:
-        """Add a series. `time_range` is the range it was fetched for, `truncated` whether that fetch was cut short."""
+        """Add a series. `time_range` is the range it was fetched for, `truncated` whether that fetch was cut short.
+
+        With `redraw=False` the plot isn't redrawn: call `replot()` after adding several series.
+        """
 
         # Sorted by time, for the bisect in _display_part(). Not documented by MUST link, so don't rely on it.
         if any(later < earlier for earlier, later in zip(timestamps, timestamps[1:])):
@@ -645,7 +658,8 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
 
         log.info(f"Updating plot for {par_name} with {len(values)} data points, {max(values)=}.")
 
-        self.replot()
+        if redraw:
+            self.replot()
 
     def replot(self) -> None:
         """Replot the data with the current marker."""
@@ -843,6 +857,7 @@ class MUSTApp(App[None]):
         Binding("ctrl+q", "app.quit", "Quit"),
         Binding("ctrl+l", "clear_plot", "Clear Plot"),
         Binding("ctrl+z", "toggle_plot_maximized", "Maximize plot"),
+        Binding("ctrl+t", "plot_matches", "Plot all matches"),
         # Not shown in the footer, to keep it short -- all still work as keys everywhere, and are listed in
         # the Help dialog (F1).
         Binding("ctrl+j", "toggle_jump", "Toggle Jump Mode", show=False),
@@ -923,6 +938,10 @@ class MUSTApp(App[None]):
         """Problems with the plugin's commands at startup, shown once the main screen is up."""
         self._fetch_stops: dict[asyncio.Event, str] = {}
         """The running fetches that Escape can stop, with their progress text (see `_stoppable_fetch()`)."""
+        self._fetch_slots = asyncio.Semaphore(MAX_PARALLEL_FETCHES)
+        """Limits the MUST requests running at once (held per MUST parameter in `_fetch_must_data()`, never per
+        derived parameter: one holding a slot while its inputs wait for one could deadlock). Per app, not per
+        module: it binds to the event loop it is first used in."""
         self.selected_parameter: str | None = None
         self.derived: dict[str, DerivedParameter] = {}
         """The plugin's derived parameters by name (not in `pars_catalog`: that's MUST's, and shared with the REPL)."""
@@ -1584,28 +1603,21 @@ class MUSTApp(App[None]):
         without_data: list[str] = []
         truncated_names: list[str] = []
         failed: list[str] = []
-        stopped = False
-        with self._stoppable_fetch(f"Reloading {names[0]}") as (stop, set_progress):
+        with self._stoppable_fetch(f"Reloading {names[0]}…") as (stop, set_progress):
             try:
-                for index, name in enumerate(names, 1):
-                    prefix = f"Reloading {name} ({index}/{len(names)})" if len(names) > 1 else f"Reloading {name}"
-                    set_progress(f"{prefix}…")
-                    result = await self._fetch_parameter_data(
-                        name, time_range, stop, lambda detail: set_progress(f"{prefix}: {detail}")
-                    )
-                    if result.error:
-                        failed.append(name)
-                    elif result.timestamps and result.values:
-                        reloaded[name] = (result.timestamps, result.values, time_range, result.incomplete)
-                        if result.incomplete:
-                            truncated_names.append(name)
-                    elif not result.stopped:
-                        without_data.append(name)
-                    if result.stopped or stop.is_set():
-                        stopped = True
-                        break
+                results = await self._fetch_many(names, time_range, stop, set_progress, "Reloading")
             finally:
                 notice.cancel()
+            stopped = stop.is_set()
+        for name, result in results.items():
+            if result.error:
+                failed.append(name)
+            elif result.timestamps and result.values:
+                reloaded[name] = (result.timestamps, result.values, time_range, result.incomplete)
+                if result.incomplete:
+                    truncated_names.append(name)
+            elif not result.stopped:
+                without_data.append(name)
 
         # Selecting a parameter or clearing the plot may have happened while fetching. Keep what was added
         # meanwhile (it was fetched for the new range already) and drop what was cleared.
@@ -1625,7 +1637,10 @@ class MUSTApp(App[None]):
             self.plot_widget.set_xlimits(self.time_range.start, self.time_range.end)
             self._apply_ylimits(self.plot_widget)
             for name, timestamps, values, fetched_range, was_truncated in series:
-                await self.plot_widget.update(name, timestamps, values, fetched_range, truncated=was_truncated)
+                await self.plot_widget.update(
+                    name, timestamps, values, fetched_range, truncated=was_truncated, redraw=False
+                )
+            self.plot_widget.replot()
         if self.plot_backend == "matplotlib":
             self.matplotlib_plotter.sync_from_plotter(self.plot_widget)
 
@@ -1635,7 +1650,7 @@ class MUSTApp(App[None]):
             if kept - set(failed):
                 message += f" Not reloaded (the earlier data is still shown): {', '.join(sorted(kept - set(failed)))}."
         if failed:
-            message += f" Could not compute (the earlier data is still shown, see the log): {', '.join(failed)}."
+            message += f" Failed (the earlier data is still shown, see the log): {', '.join(failed)}."
         if without_data:
             message += f" No data in this range for: {', '.join(without_data)} (removed from the plot)."
         if truncated_names:
@@ -1645,6 +1660,55 @@ class MUSTApp(App[None]):
             title="Time range changed",
             severity="warning" if (stopped or without_data or truncated_names or failed) else "information",
         )
+
+    async def _fetch_many(
+        self,
+        names: list[str],
+        time_range: TimeRange,
+        stop: asyncio.Event,
+        set_progress: Callable[[str], None],
+        verb: str,
+    ) -> dict[str, FetchResult]:
+        """Fetch several parameters at the same time (MUST requests limited by `_fetch_slots`), all for `time_range`.
+
+        A parameter whose fetch raises gets a `FetchResult` with `error` set; the others go on. Cancelling the
+        caller cancels every fetch. Progress is one line for all, e.g. "Loading 4 parameters: 1/4 done · A: 5,000
+        samples · B…" (`verb` is "Loading" or "Reloading"). The results are in `names` order, whatever order the
+        fetches finished in.
+        """
+
+        details: dict[str, str] = {}  # name → progress detail, for the fetches that got a page (or input) so far
+        done = 0
+
+        def render() -> None:
+            if len(names) == 1:
+                detail = details.get(names[0])
+                set_progress(f"{verb} {names[0]}: {detail}" if detail else f"{verb} {names[0]}…")
+                return
+            running = " · ".join(f"{name}: {detail}" for name, detail in details.items())
+            summary = f"{verb} {len(names)} parameters: {done}/{len(names)} done"
+            set_progress(f"{summary} · {running}" if running else summary)
+
+        async def fetch_one(name: str) -> FetchResult:
+            nonlocal done
+
+            def on_progress(detail: str) -> None:
+                details[name] = detail
+                render()
+
+            try:
+                return await self._fetch_parameter_data(name, time_range, stop, on_progress)
+            except Exception as exc:  # one parameter failing doesn't stop the others
+                log.error(f"Fetching {name} failed: {exc!r}")
+                return FetchResult(error=f"Fetching {name} failed: {exc}")
+            finally:
+                details.pop(name, None)
+                done += 1
+                render()
+
+        render()
+        results = await asyncio.gather(*(fetch_one(name) for name in names))
+        return dict(zip(names, results))
 
     async def _fetch_parameter_data(
         self,
@@ -1696,21 +1760,22 @@ class MUSTApp(App[None]):
         # paginated=True: avoids one huge request for a parameter with many samples, and matches how MUST link's
         # REST API is documented -- the plain (non-paginated) endpoint has no limit/cursor of its own.
         async def collect() -> None:
-            async for data in get_parameter_data(
-                self.must_ctx,
-                self.DATA_PROVIDER,
-                par_name,
-                format_datetime(time_range.start),
-                format_datetime(time_range.end),
-                paginated=True,
-                truncated=truncated,
-            ):
-                result.responded = True
-                page_timestamps, page_values = get_raw_data_with_timestamp(data)
-                result.timestamps += page_timestamps
-                result.values += page_values
-                if on_page is not None:
-                    on_page(len(result.timestamps))
+            async with self._fetch_slots:  # at most MAX_PARALLEL_FETCHES parameters from MUST at once
+                async for data in get_parameter_data(
+                    self.must_ctx,
+                    self.DATA_PROVIDER,
+                    par_name,
+                    format_datetime(time_range.start),
+                    format_datetime(time_range.end),
+                    paginated=True,
+                    truncated=truncated,
+                ):
+                    result.responded = True
+                    page_timestamps, page_values = get_raw_data_with_timestamp(data)
+                    result.timestamps += page_timestamps
+                    result.values += page_values
+                    if on_page is not None:
+                        on_page(len(result.timestamps))
 
         collecting = asyncio.ensure_future(collect())
         stopping = asyncio.ensure_future(stop.wait()) if stop is not None else None
@@ -1800,6 +1865,139 @@ class MUSTApp(App[None]):
             self._enable_matplotlib_backend()
 
         event.stop()
+
+    def action_plot_matches(self) -> None:
+        """Plot every parameter in the (filtered) parameter list at once: the search result, or the whole group."""
+
+        controls = self._get_main_controls()
+        if controls is None or not self._main_screen_active():
+            return
+        _, option_list = controls
+        if self.jump:
+            self.notify(
+                "Plot all matches needs the filter: jump mode doesn't filter the list (Ctrl+J switches).",
+                title="Plot",
+                severity="warning",
+            )
+            return
+        if option_list.loading:  # the search hasn't finished: _current_matches is still the previous result
+            self.notify("The search is still running: try again once the list is updated.", title="Plot")
+            return
+        mapping = self.pars_mapping
+        names = list(dict.fromkeys(mapping[label] for label in self._current_matches if label in mapping))
+        if not names:
+            self.notify("No parameters in the list to plot.", title="Plot", severity="warning")
+            return
+        self.plot_parameters(names)
+
+    @work(exclusive=True, group="plot-many", exit_on_error=False)
+    async def plot_parameters(self, names: list[str]) -> None:
+        """Fetch and plot several parameters at once (see `_plot_parameters()`), in the background.
+
+        Its own worker group: picking a single parameter meanwhile doesn't cancel it. Plotting all matches again
+        does.
+        """
+
+        try:
+            await self._plot_parameters(names)
+        except Exception as exc:
+            log.error(f"Plotting {len(names)} parameters failed: {exc!r}")
+            self.notify(f"Plotting the parameters failed: {exc}", title="Plot", severity="error")
+
+    async def _plot_parameters(self, names: list[str]) -> None:
+        """Fetch `names` (those not plotted yet) at the same time, then add them to the plot in `names` order.
+
+        Asks first for more than `PLOT_MATCHES_CONFIRM`, refuses more than `MAX_PLOT_MATCHES`. One notification
+        sums up what was plotted, what had no data, and what is incomplete.
+        """
+
+        plotted = set(self.plot_widget.labels)
+        new = [name for name in names if name not in plotted]
+        already = len(names) - len(new)
+        if not new:
+            self.notify(f"All {len(names)} parameter(s) are plotted already.", title="Plot")
+            return
+        if len(new) > MAX_PLOT_MATCHES:
+            self.notify(
+                f"{len(new):,} parameters is too many to plot at once (at most {MAX_PLOT_MATCHES}): refine the search "
+                "or choose a smaller group.",
+                title="Plot",
+                severity="warning",
+            )
+            return
+        if not self.time_range.is_valid():
+            self.notify(
+                f"The start time ({self.time_range.start}) must be before the end time ({self.time_range.end}).",
+                title="Plot",
+                severity="warning",
+            )
+            return
+        if len(new) > PLOT_MATCHES_CONFIRM:
+            confirmed = await self.push_screen_wait(
+                ErrorDialog(
+                    title="[b]Plot many parameters?[/]",
+                    error_message=f"Fetch and plot {len(new)} parameters for the current time range?",
+                    ok_label="Plot",
+                    cancel_label="Cancel",
+                )
+            )
+            if not confirmed:
+                return
+
+        # The range fetched for; self.time_range may be panned/zoomed while fetching (see commit_navigation()).
+        fetched_range = self.time_range
+        self.plot_widget.loading = True
+        try:
+            with self._stoppable_fetch(f"Loading {len(new)} parameters…") as (stop, set_progress):
+                results = await self._fetch_many(new, fetched_range, stop, set_progress, "Loading")
+                stopped = stop.is_set()
+        finally:
+            self.plot_widget.loading = False
+
+        with_data = [name for name in new if results[name].timestamps and results[name].values]
+        failed = [name for name in new if results[name].error]
+        no_response = [
+            name for name in new
+            if name not in with_data and not results[name].error and not results[name].responded
+            and not results[name].stopped
+        ]
+        without_data = [
+            name for name in new
+            if name not in with_data and not results[name].error and results[name].responded
+            and not results[name].stopped
+        ]
+        not_fetched = [name for name in new if name not in with_data and results[name].stopped]
+        incomplete = [name for name in with_data if results[name].incomplete]
+
+        if with_data:
+            self.plot_widget.set_xlimits(self.time_range.start, self.time_range.end)
+            self._apply_ylimits(self.plot_widget)
+            for name in with_data:
+                result = results[name]
+                await self.plot_widget.update(
+                    name, result.timestamps, result.values, fetched_range, truncated=result.incomplete, redraw=False
+                )
+            self.plot_widget.replot()
+            if self.plot_backend == "matplotlib":
+                self.matplotlib_plotter.sync_from_plotter(self.plot_widget)
+
+        message = f"Plotted {len(with_data)} of {len(new)} parameter(s)."
+        if stopped:
+            message = f"Stopped: {message}"
+            if not_fetched:
+                message += f" Not loaded: {', '.join(not_fetched)}."
+        if already:
+            message += f" {already} already plotted."
+        if failed:
+            message += f" Failed (see the log): {', '.join(failed)}."
+        if no_response:
+            message += f" No response from MUST for: {', '.join(no_response)}."
+        if without_data:
+            message += f" No data in this range for: {', '.join(without_data)}."
+        if incomplete:
+            message += f" Only partial data for: {', '.join(incomplete)}."
+        problems = stopped or failed or no_response or without_data or incomplete
+        self.notify(message, title="Plot", severity="warning" if problems else "information")
 
     @on(ParameterSelected)
     def on_par_selected(self, message: ParameterSelected) -> None:
@@ -1950,6 +2148,7 @@ class MUSTApp(App[None]):
         if old_derived:
             # Not MUST's: a reload would ask MUST for them. A fetch running for one is stopped with the rest.
             self.workers.cancel_group(self, "plot")
+            self.workers.cancel_group(self, "plot-many")
             self.workers.cancel_group(self, "reload")
             removed = await self._remove_plotted(old_derived)
             if removed:
@@ -2025,7 +2224,14 @@ class MUSTApp(App[None]):
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
         yield from super().get_system_commands(screen)
-        if self.plugin is None or not isinstance(screen, MainScreen):
+        if not isinstance(screen, MainScreen):
+            return
+        yield SystemCommand(
+            "Plot all matches",
+            "Plot every parameter in the parameter list: the search result, or the whole group (Ctrl+T)",
+            self.action_plot_matches,
+        )
+        if self.plugin is None:
             return
         for command in self.plugin_commands.values():
             help_text = command.help or f"Plugin {self.plugin.name}"

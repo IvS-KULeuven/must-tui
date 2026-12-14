@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Plot
+
+- `Ctrl+T` ("Plot all matches", also in the command palette) plots every parameter in the parameter list at once:
+  the search result, or the whole parameter group. Parameters already plotted are skipped; more than 20 asks
+  first, more than 200 is refused. Not in jump mode. A plugin command can no longer use `Ctrl+T`.
+- Several parameters are now fetched from MUST at the same time (up to 3), for "Plot all matches" and when the
+  plotted parameters are fetched again for a new time range; the plot is redrawn once, at the end. One parameter
+  failing no longer stops the others.
+- `Escape` stops loading plot data that takes long (e.g. a parameter over a long time range): the samples that
+  arrived are plotted, with a warning that the data is incomplete. A line above the plot shows the progress
+  (samples so far). When fetching the plotted parameters again for a new time range, `Escape` keeps the earlier
+  data of the parameters not fetched yet.
+
 ### MIB
 
 - must-tui no longer bundles a PLATO `pcf.dat`: it was an old MIB of unknown origin and version, with wrong
@@ -23,13 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entries it overrides or are overridden by a later source.
 - `--init-config` also asks for the MIB source.
 - Fixed: a unit given as `NULL` in the MIB (e.g. PLATO's MIB 5.2) is shown as no unit.
-
-### Plot
-
-- `Escape` stops loading plot data that takes long (e.g. a parameter over a long time range): the samples that
-  arrived are plotted, with a warning that the data is incomplete. A line above the plot shows the progress
-  (samples so far). When fetching the plotted parameters again for a new time range, `Escape` keeps the earlier
-  data of the parameters not fetched yet.
 
 ### Plugins
 

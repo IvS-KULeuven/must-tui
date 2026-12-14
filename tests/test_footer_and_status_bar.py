@@ -169,7 +169,7 @@ def test_status_bar_populates_through_the_real_startup_path(monkeypatch):
     drives the real `_initialize_and_show_main_screen()` (not a test fake that bypasses `switch_screen`).
     """
 
-    async def fake_login(config_file=None):
+    async def fake_login(**_kwargs):
         return must_app.MustContext(base_url="http://x", token="t", authenticated=True)
 
     async def fake_load_catalog(data_provider, ctx, force_refresh=False):

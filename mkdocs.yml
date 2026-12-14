@@ -59,4 +59,5 @@ nav:
   - Using the TUI: usage.md
   - Developer Guide: developer.md
   - Environment: env.md
+  - Mission plugins: plugins.md
   - API Reference: api.md

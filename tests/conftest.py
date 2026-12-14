@@ -15,6 +15,27 @@ def _isolated_cache_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_config(tmp_path, monkeypatch):
+    """Point the config directory to a per-test temporary one, and clear the env vars that select a mission.
+
+    `MUSTApp()` and `login()` read the mission profile from the config file; a test must not depend on the
+    developer's real `~/.config/must-tui/config.json` or their `MUST_TUI_*` / `MUST_LINK_*` environment.
+    """
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    for name in (
+        "MUST_TUI_MISSION",
+        "MUST_TUI_DATA_PROVIDER",
+        "MUST_TUI_MIB_SOURCE",
+        "MUST_TUI_PLUGIN",
+        "MUST_LINK_BASE_URL",
+        "MUST_LINK_USERNAME",
+        "MUST_LINK_PASSWORD",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _local_timezone_is_not_utc(monkeypatch):
     """Run every test with a local timezone that is not UTC (Brussels: +1 h in winter, +2 h in summer).
 
@@ -30,3 +51,14 @@ def _local_timezone_is_not_utc(monkeypatch):
     yield
     monkeypatch.undo()
     time.tzset()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_plugin_state(monkeypatch):
+    """Forget loaded plugins and plugin-registered MIB fetchers between tests (both are module-level state)."""
+
+    import must_tui.mib_source as mib_source
+    import must_tui.plugins as plugins
+
+    monkeypatch.setattr(plugins, "_ACTIVE", {})
+    monkeypatch.setattr(mib_source, "_FETCHERS", dict(mib_source._FETCHERS))

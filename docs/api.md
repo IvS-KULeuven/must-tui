@@ -14,9 +14,37 @@ The API reference below is generated from source files in src/must_tui.
 
 ::: must_tui.must
 
+## must_tui.profile
+
+::: must_tui.profile
+
 ## must_tui.mib
 
 ::: must_tui.mib
+
+## must_tui.mib_source
+
+::: must_tui.mib_source
+
+## must_tui.plugins
+
+::: must_tui.plugins
+
+## must_tui.series
+
+::: must_tui.series
+
+## must_tui.plugin_context
+
+::: must_tui.plugin_context
+
+## must_tui.generic_plugin
+
+::: must_tui.generic_plugin
+
+## must_tui.config_init
+
+::: must_tui.config_init
 
 ## must_tui.dialogs
 

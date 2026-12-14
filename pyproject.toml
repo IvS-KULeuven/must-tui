@@ -25,6 +25,10 @@ authors = [
 [project.scripts]
 must-tui = "must_tui.__main__:main"
 
+# The built-in, optional `generic` plugin (parameter groups from generic PCF fields), see docs/plugins.md.
+[project.entry-points."must_tui.plugins"]
+generic = "must_tui.generic_plugin:create_plugin"
+
 [project.optional-dependencies]
 pcot = [
     "plato-pcot-scripts",

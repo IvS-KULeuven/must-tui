@@ -19,6 +19,10 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
   the current time range.
 - Multiple parameters can be plotted together; each new selection adds a trace without clearing
   previous ones.
+- A parameter with many samples (e.g. over a long time range) takes a while to load; the line
+  above the plot shows how many samples have arrived. `Escape` stops loading: what has arrived is
+  plotted, with a warning that the data is incomplete. When the plotted parameters are fetched
+  again for a new time range, `Escape` keeps the earlier data of those not yet fetched.
 - The **Range…** button (or `F6`) picks a time range from a list: the last hour, 6 hours, 24 hours,
   3/7/30 days, today, yesterday, the selected parameter's first-to-last sample on MUST, the last
   hour/6 hours/…/30 days of that parameter's data (up to its last sample), or one of the 10 most
@@ -47,3 +51,5 @@ Every pan/zoom shows at once; about 0.3 s after the last one, the plotted parame
 for the new range, unless their data for it was already loaded (e.g. when zooming in).
 
 <!-- PLOT_KEYBINDINGS -->
+
+<!-- PLUGIN_COMMANDS -->

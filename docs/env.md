@@ -9,8 +9,14 @@ must-tui uses the following environment variables:
 - `MUST_LINK_BASE_URL`: Base URL of the MUST link server.
 - `MUST_LINK_USERNAME`: Username used for authentication.
 - `MUST_LINK_PASSWORD`: Password used for authentication.
+- `MUST_TUI_MISSION`: The mission to use from the config file's `missions` (like `--mission`).
+- `MUST_TUI_DATA_PROVIDER`: Overrides the MUST link data provider of the selected mission.
+- `MUST_TUI_PLUGIN`: Overrides the selected mission's plugin; empty for no plugin (see [Mission plugins](plugins.md)).
+- `MUST_TUI_MIB_SOURCE`: Replaces where the selected mission's MIB comes from; several sources are separated by `;`
+  (see [MIB](user.md#mib)).
 - `VERBOSE_DEBUG`: Optional debug toggle (`1` enables verbose debug logs).
 - `XDG_CACHE_HOME`: Root directory for cache files.
+- `XDG_CONFIG_HOME`: Root directory for the config file (default `~/.config`).
 
 `XDG` stands for **Cross-Desktop Group**. `XDG_CACHE_HOME` is part of the XDG Base Directory Specification, which defines standard locations for user-specific files such as cache, configuration, and data.
 
@@ -20,7 +26,10 @@ must-tui uses the following environment variables:
 Credential lookup behavior:
 
 1. Read from environment variables.
-2. If missing, fall back to the config file: the path given with `--config`, or `~/.config/must-tui/config.json` by default.
+2. If missing (or empty), fall back to the config file: the path given with `--config`, or
+   `$XDG_CONFIG_HOME/must-tui/config.json` (`~/.config/must-tui/config.json` by default). With a `missions`
+   section, the selected mission's own value is used first, then the top-level one (see
+   [Missions](user.md#missions)).
 
 Each value is resolved on its own, so you can, for example, set the password as an environment variable and keep the base URL and username in the config file.
 
@@ -44,8 +53,10 @@ Cache database location:
 - If `XDG_CACHE_HOME` is not set:
   - `~/.cache/must-tui/parameters.sqlite3`
 
-The recently used time ranges (the app starts with the most recent one) are saved next to it, in
-`time_ranges.json`. Deleting that file is harmless: the app then starts with the last day up to now.
+The recently used time ranges (the app starts with the most recent one) are saved per mission, in
+`must-tui/<mission>/time_ranges.json`; with a config file without `missions`, next to the database in
+`must-tui/time_ranges.json`. A MIB downloaded over HTTP(S) is kept in `must-tui/mib/<mission>/<hash>/`, one directory per source (`pcf.dat` and
+`meta.json`). Deleting these files is harmless: the app then starts with the last day up to now.
 
 ## Example: temporary shell session
 
@@ -109,7 +120,7 @@ $HOME/work-cache/must-tui/parameters.sqlite3
 Verify variables in the current shell:
 
 ```bash
-env | grep -E 'MUST_LINK|VERBOSE_DEBUG|XDG_CACHE_HOME'
+env | grep -E 'MUST_LINK|MUST_TUI|VERBOSE_DEBUG|XDG_CACHE_HOME|XDG_CONFIG_HOME'
 ```
 
 Check where the cache file should be:

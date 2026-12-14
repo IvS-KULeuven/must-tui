@@ -10,7 +10,7 @@ Wrapper behavior:
 get_parameter_names_async:
 - Cache-based matching works (case-insensitive regex)
 - Invalid regex falls back to literal search
-- Also searches PCF description_2 field from the bundled MIB
+- Also searches the PCF description_2 field of the MIB
 - Falls back to MIB description when MUST description is empty or equals the parameter name
 - Non-cache path deduplicates parameter names across providers
 - Result ordering is sorted by parameter name
@@ -92,7 +92,7 @@ def test_get_parameter_names_async_uses_cache_with_regex_and_literal_fallback(mo
             "FLAG[a-": "Contains literal bracket sequence",
         }
 
-    async def fake_pcf_loader():
+    async def fake_pcf_loader(*_args):
         return {}
 
     monkeypatch.setattr(must, "load_parameter_cache_async", fake_cache_loader)
@@ -112,7 +112,7 @@ def test_get_parameter_names_async_searches_description_2(monkeypatch):
             "MIB_PAR_002": "Voltage monitor",
         }
 
-    async def fake_pcf_loader():
+    async def fake_pcf_loader(*_args):
         return {
             "MIB_PAR_001": {"description": "short desc", "description_2": "Camera focus actuator position"},
         }
@@ -136,7 +136,7 @@ def test_get_parameter_names_async_falls_back_to_mib_description(monkeypatch):
             "MIB_PAR_OK": "Good MUST desc",  # MUST description is fine
         }
 
-    async def fake_pcf_loader():
+    async def fake_pcf_loader(*_args):
         return {
             "MIB_PAR_EMPTY": {"description": "PCF short", "description_2": "PCF long desc empty"},
             "MIB_PAR_SAME":  {"description": "PCF short same", "description_2": "PCF long desc same"},
@@ -279,7 +279,7 @@ def test_search_parameters_async_cached_returns_navigable_dict_with_all_fields(m
             },
         }
 
-    async def fake_pcf_loader():
+    async def fake_pcf_loader(*_args):
         return {
             "CNAA0001": {
                 "description": "Short MIB desc",
@@ -320,7 +320,7 @@ def test_search_parameters_async_cached_matches_pcf_description_2(monkeypatch):
             "MIB_PAR_002": {"name": "MIB_PAR_002", "description": "Voltage monitor", "provider": "P"},
         }
 
-    async def fake_pcf_loader():
+    async def fake_pcf_loader(*_args):
         return {
             "MIB_PAR_001": {"description": "short", "description_2": "Camera focus actuator position"},
         }
@@ -344,7 +344,7 @@ def test_search_parameters_async_noncached_includes_pcf_fields(monkeypatch):
     async def fake_search_parameter_metadata(current_ctx, provider_name, name_pattern, search_keys):
         return [{"name": "PAR_X", "description": "Temperature sensor", "first-sample": "2024-01-01 00:00:00", "last-sample": "2024-06-01 00:00:00"}]
 
-    async def fake_pcf_loader():
+    async def fake_pcf_loader(*_args):
         return {
             "PAR_X": {"description": "Short", "description_2": "Long temperature description", "unit": "degC"},
         }
@@ -384,7 +384,7 @@ def test_search_parameters_async_noncached_deduplicates_and_sorts(monkeypatch):
             {"name": "PAR_DUP", "description": "second"},
         ]
 
-    async def fake_pcf_loader():
+    async def fake_pcf_loader(*_args):
         return {}
 
     monkeypatch.setattr(must, "login", fake_login)

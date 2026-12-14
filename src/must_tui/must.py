@@ -4,9 +4,6 @@ from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import datetime
-import importlib.resources
-import json
-import os
 from pathlib import Path
 import re
 from typing import Any, TypeVar
@@ -16,6 +13,7 @@ import aiohttp
 from egse.log import logging, logger
 from egse.env import bool_env
 from navdict import NavigableDict
+from must_tui.profile import ConfigError, MissionProfile, load_profile
 from must_tui.parameter_cache import load_parameter_cache_rows, reset_parameter_cache_db, store_parameter_cache_rows
 
 # from egse.system import title_to_kebab
@@ -44,7 +42,8 @@ PAGE_SIZE): a flight telemetry series should never be silently truncated for a r
 """
 
 _PARAMETER_CATALOG_CACHE: dict[str, dict[str, dict[str, str]]] = {}
-_PCF_CACHE: dict[str, dict] | None = None
+_PCF_CACHE: dict[str, dict[str, dict]] = {}
+"""PCF per mission name, see `_load_pcf_async()`."""
 _T = TypeVar("_T")
 
 
@@ -74,36 +73,45 @@ class MustContext:
     token: str = ""
     authenticated: bool = False
     data_providers: list = field(default_factory=list)
+    profile: MissionProfile | None = None
+    """The mission this context logged in for (`None` for a context that never went through `login()`)."""
 
 
-async def login(config_file: Path | None = None):
+async def login(
+    config_file: Path | None = None,
+    mission: str | None = None,
+    profile: MissionProfile | None = None,
+):
     """
-    Login to MUST link with credentials from configuration.
+    Login to MUST link with the credentials of a mission.
 
-    Base URL, username, and password are first read from MUST_LINK_BASE_URL,
-    MUST_LINK_USERNAME, and MUST_LINK_PASSWORD. If unset, values from the
-    config file are used.
+    The mission profile is resolved from the config file (default `~/.config/must-tui/config.json`, see
+    `must_tui.profile`) unless `profile` is given: `mission` selects one of its missions, otherwise
+    `MUST_TUI_MISSION`, the config's `default_mission`, or its only mission is used. The environment variables
+    MUST_LINK_BASE_URL, MUST_LINK_USERNAME and MUST_LINK_PASSWORD override the credentials from the config file.
 
-    If the path of the config file is not provided, it defaults to
-    ~/.config/must-tui/config.json.
+    Never raises: on any failure (also an invalid config file) the returned context has `authenticated=False`
+    and an error is logged.
     """
     context = MustContext()
 
-    config_file = config_file or Path.home() / ".config" / "must-tui" / "config.json"
+    if profile is None:
+        try:
+            profile = load_profile(config_file, mission)
+        except ConfigError as exc:
+            logger.error(f"Cannot log in to MUST link: {exc}")
+            return context
+    context.profile = profile
+    credentials = profile.credentials
 
-    config: dict = {}
-    if config_file.exists():
-        with open(config_file) as config_fd:
-            config = json.load(config_fd)
-
-    context.base_url = os.getenv("MUST_LINK_BASE_URL", config.get("base_url", ""))
+    context.base_url = credentials.get("base_url", "")
     if not context.base_url:
         logger.error("Missing base URL. Set MUST_LINK_BASE_URL or provide base_url in the config file.")
         return context
 
-    connect_timeout = config.get("connect_timeout", 30)
-    username = os.getenv("MUST_LINK_USERNAME", config.get("username"))
-    password = os.getenv("MUST_LINK_PASSWORD", config.get("password"))
+    connect_timeout = credentials.get("connect_timeout", 30)
+    username = credentials.get("username")
+    password = credentials.get("password")
     if not username or not password:
         logger.error(
             "Missing credentials. Set MUST_LINK_USERNAME and MUST_LINK_PASSWORD "
@@ -123,8 +131,8 @@ async def login(config_file: Path | None = None):
                     context.authenticated = True
                     logger.info("Logged in successfully to MUST link.")
                 else:
-                    if "token" in config:
-                        context.token = config["token"]
+                    if credentials.get("token"):
+                        context.token = credentials["token"]
                         context.authenticated = True
                         logger.info("Retrieved token from config file.")
                     else:
@@ -438,23 +446,31 @@ def reset_parameter_cache(data_provider: str | None = None) -> None:
     reset_parameter_cache_db(data_provider=data_provider)
 
 
-async def _load_pcf_async() -> dict[str, dict]:
-    """Load the bundled PCF data, caching it at module level after the first read."""
+async def _load_pcf_async(profile: MissionProfile | None = None) -> dict[str, dict]:
+    """Load the mission's PCF (see `must_tui.mib_source`), cached per mission at module level after the first read.
 
-    global _PCF_CACHE
-    if _PCF_CACHE is not None:
-        return _PCF_CACHE
+    Without a `profile` (e.g. a context that didn't come from `login()`), the default mission of the config file is
+    used; when that can't be resolved, there is no PCF.
+    """
 
-    from must_tui.mib import read_pcf
+    if profile is None:
+        try:
+            profile = load_profile()
+        except ConfigError as exc:
+            logger.warning(f"No MIB for the description_2 search: {exc}")
+            return {}
 
-    pcf_path = importlib.resources.files("must_tui").joinpath("data/mib/pcf.dat")
-    try:
-        pcf_content = await read_pcf(pcf_path)
-        _PCF_CACHE = pcf_content.get("pcf", {})
-    except Exception as exc:
-        logger.warning(f"Could not load pcf.dat for description_2 search: {exc}")
-        _PCF_CACHE = {}
-    return _PCF_CACHE
+    cached = _PCF_CACHE.get(profile.name)
+    if cached is not None:
+        return cached
+
+    from must_tui.mib_source import load_mib_async
+    from must_tui.plugins import activate_plugin
+
+    activate_plugin(profile)  # it may add MIB source types; a plugin that fails to load is logged, not raised
+    result = await load_mib_async(profile)
+    _PCF_CACHE[profile.name] = result.pcf
+    return result.pcf
 
 
 async def get_parameter_names_async(
@@ -469,12 +485,12 @@ async def get_parameter_names_async(
     Otherwise the search spans all data providers available in the MUST context.
 
     The search covers the parameter name, description, and the PCF ``description_2`` field
-    from the bundled MIB.
+    from the mission's MIB (see `must_tui.mib_source`).
     """
 
     if use_cache:
         parameters = await load_parameter_cache_async(data_provider=data_provider, ctx=ctx)
-        pcf = await _load_pcf_async()
+        pcf = await _load_pcf_async(ctx.profile if ctx is not None else None)
         try:
             pattern = re.compile(name_pattern, re.IGNORECASE)
         except re.error:
@@ -553,7 +569,7 @@ async def search_parameters_async(
     on individual items (e.g. ``result[0].first_sample``).
     """
 
-    pcf = await _load_pcf_async()
+    pcf = await _load_pcf_async(ctx.profile if ctx is not None else None)
 
     try:
         pattern = re.compile(name_pattern, re.IGNORECASE)
@@ -728,17 +744,21 @@ async def get_parameter_data(
 ):
     """Retrieve parameter data for a parameter from a data provider within a specified time range.
 
-    The dictionary has the following structure:
+    Each yielded page has the following structure (a page of the paginated endpoint was seen to be the `content`
+    list itself, without the surrounding dictionary; `get_raw_data_with_timestamp()` accepts both):
 
     - content: A list of dictionaries with the following keys:
 
         - monitoringChecks: None or a dictionary of monitoring checks
-        - metadata: A list with parameter metadata as a dictionary: id, name, description, subsystem, dataType,type, complete, unit
+        - metadata: A list of `{"key": ..., "value": ...}` items: id, name, description, subsystem, dataType, type,
+          complete, unit
         - data: A list of dictionaries with the following keys:
 
             - date (str): Timestamp in milliseconds since epoch
-            - value (int): Raw value
-            - calibratedValue (float): Calibrated value or 'N/A'
+            - value: The sample value. Checked on 2026-12-09 for one PLATO parameter (DCUA1823, ICU_TERM_1, which
+              has a calibration curve in the MIB): floats in engineering units (degC), *not* raw counts.
+            - calibratedValue: 'N/A' for every sample of that same response; possibly filled for other parameters
+              (not seen yet).
 
     - cursor: The cursor for pagination, empty string if no more data is available.
 
@@ -852,16 +872,19 @@ async def get_parameter_data(
 
 
 def get_raw_data_with_timestamp(data: dict) -> tuple[list[datetime.datetime], list[float]]:
-    """Extract raw data with timestamps from the parameter data dictionary.
+    """Extract the sample times and `value`s from a page of parameter data.
+
+    Despite the name, the values are MUST's `value` field as is, which was seen to be in engineering units
+    (calibrated), not raw counts; see `get_parameter_data()`. `calibratedValue` is not used.
 
     Args:
-        data (dict): The parameter data dictionary as returned by get_parameter_data().
+        data (dict): A page as yielded by get_parameter_data() (a dictionary with `content`, or that list itself).
 
     Returns:
-        A list of tuples containing datetime objects (naive, in UTC) and raw integer values.
+        The sample times (datetime objects, naive, in UTC) and the sample values.
     """
     timestamps = []
-    raw_values = []
+    values = []
 
     if isinstance(data, list):
         # If data is a list, assume it's the content list
@@ -875,11 +898,11 @@ def get_raw_data_with_timestamp(data: dict) -> tuple[list[datetime.datetime], li
             timestamp = datetime.datetime.fromtimestamp(int(entry["date"]) / 1000, tz=datetime.timezone.utc).replace(
                 tzinfo=None
             )
-            raw_value = entry["value"]
+            value = entry["value"]
             timestamps.append(timestamp)
-            raw_values.append(raw_value)
+            values.append(value)
 
-    return timestamps, raw_values
+    return timestamps, values
 
 
 async def _main():
@@ -921,7 +944,7 @@ async def _main():
             # )
             raw_data = get_raw_data_with_timestamp(data)
             # logger.info(f"Raw data with timestamps: {raw_data}")
-            logger.info(f"Raw data length: {len(raw_data[0])} timestamps, {len(raw_data[1])} values")
+            logger.info(f"Data length: {len(raw_data[0])} timestamps, {len(raw_data[1])} values")
     else:
         logger.error("Authentication failed. Please check your credentials.")
 

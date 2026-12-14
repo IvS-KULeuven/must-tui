@@ -34,13 +34,20 @@ PRESET_DURATIONS: tuple[tuple[str, datetime.timedelta], ...] = (
 """Durations offered as presets, both up to now and up to a parameter's last sample."""
 
 
-def get_time_range_history_path(path: str | Path | None = None) -> Path:
-    """Return the JSON file used to remember recently applied time ranges."""
+def get_time_range_history_path(path: str | Path | None = None, mission: str | None = None) -> Path:
+    """Return the JSON file used to remember recently applied time ranges.
+
+    With a `mission`, the file is kept per mission (`must-tui/<mission>/time_ranges.json`), so the ranges used
+    for one mission aren't offered for another. Without one (a config without `missions`), the original
+    location `must-tui/time_ranges.json` is used.
+    """
 
     if path is not None:
         return Path(path).expanduser()
 
     cache_root = Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache")) / "must-tui"
+    if mission:
+        cache_root = cache_root / mission
     return cache_root / "time_ranges.json"
 
 

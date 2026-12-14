@@ -11,8 +11,10 @@ from textual.widgets import Input
 from textual.widgets import Label
 from textual.widgets import Markdown
 from textual.widgets import OptionList
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
+from rich.text import Text
 
+from must_tui.plugins import PluginInfo
 from must_tui.time_range_input import TimeRange, format_datetime
 
 
@@ -104,6 +106,14 @@ class HelpDialog(ModalScreen[None]):
     @on(Button.Pressed, "#btn-dialog-close")
     def on_close_pressed(self) -> None:
         self.dismiss(None)
+
+
+class MibInfoDialog(HelpDialog):
+    """The MIB info popup (F9): the Markdown from `mib_source.mib_info_markdown()`, in a wider box than the help."""
+
+
+class PluginMarkdownDialog(HelpDialog):
+    """Markdown text from a plugin command (`CommandContext.show_markdown()`), in the same wide box as the MIB info."""
 
 
 YAxisRangeResult = Union[tuple, str, None]
@@ -236,6 +246,94 @@ class TimeRangeDialog(ModalScreen[Optional[TimeRange]]):
         time_range = self._ranges.get(event.option.id or "")
         if time_range is not None:
             self.dismiss(time_range)
+
+    @on(Button.Pressed, "#btn-dialog-cancel")
+    def on_cancel_pressed(self) -> None:
+        self.dismiss(None)
+
+
+NO_PLUGIN_ID = "no-plugin"
+"""The option id of "No plugin" in `PluginDialog`."""
+
+
+class PluginDialog(ModalScreen[Optional[str]]):
+    """The installed plugins (F10); picking one makes it the active plugin for this session.
+
+    Dismisses with the chosen plugin's name, `""` for "No plugin", or `None` when cancelled (Escape or Cancel).
+    """
+
+    BINDINGS = [Binding("escape", "dismiss(None)", "", show=False)]
+
+    def __init__(
+        self,
+        plugins: Sequence[PluginInfo],
+        active: Optional[str],
+        mission: str,
+        configured: Optional[str] = None,
+        error: Optional[str] = None,
+    ) -> None:
+        """`active` is the entry-point name of the plugin in use, `configured` the one from the config (or env)."""
+
+        super().__init__()
+        self._plugins = list(plugins)
+        self._active = active
+        self._mission = mission
+        self._configured = configured
+        self._error = error
+
+    @staticmethod
+    def _option(option_id: str, name: str, details: str, is_active: bool) -> Option:
+        """One plugin: its name (bold when active, with "(active)"), and where it comes from, dimmed, below it."""
+
+        prompt = Text(name, style="bold" if is_active else "")
+        if is_active:
+            prompt.append("  (active)")
+        if details:
+            prompt.append(f"\n  {details}", style="dim")
+        return Option(prompt, id=option_id)
+
+    def _options(self) -> list[Option]:
+        options = [self._option(NO_PLUGIN_ID, "No plugin", "", self._active is None)]
+        for info in self._plugins:
+            details = info.entry_point + (f" · {info.distribution}" if info.distribution else "")
+            options.append(self._option(f"plugin-{info.name}", info.name, details, info.name == self._active))
+        return options
+
+    def on_mount(self) -> None:
+        option_list = self.query_one("#opt-plugins", OptionList)
+        active_id = f"plugin-{self._active}" if self._active else NO_PLUGIN_ID
+        try:
+            option_list.highlighted = option_list.get_option_index(active_id)
+        except OptionDoesNotExist:
+            pass
+        option_list.focus()
+
+    def compose(self) -> ComposeResult:
+        options = self._options()
+        configured = f"'{self._configured}'" if self._configured else "none"
+        with Vertical():
+            yield Label("Plugins")
+            yield Label(f"Mission {self._mission}, configured plugin: {configured}", id="lbl-plugins-configured")
+            if self._error:
+                yield Label(self._error, id="lbl-plugins-error", markup=False)
+            yield OptionList(*options, markup=False, id="opt-plugins")
+            yield Label(
+                "A plugin chosen here is used until must-tui stops. To keep it, set \"plugin\" in the mission of "
+                "the config file (or MUST_TUI_PLUGIN).",
+                id="lbl-plugins-hint",
+                markup=False,
+            )
+            with Horizontal():
+                yield Button("Cancel", id="btn-dialog-cancel")
+
+    @on(OptionList.OptionSelected, "#opt-plugins")
+    def on_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()  # the app handles OptionSelected of its parameter list
+        option_id = event.option.id or ""
+        if option_id == NO_PLUGIN_ID:
+            self.dismiss("")
+        elif option_id.startswith("plugin-"):
+            self.dismiss(option_id.removeprefix("plugin-"))
 
     @on(Button.Pressed, "#btn-dialog-cancel")
     def on_cancel_pressed(self) -> None:

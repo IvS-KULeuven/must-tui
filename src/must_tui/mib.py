@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+from collections.abc import Iterable
 import importlib.resources as resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -27,12 +28,27 @@ async def read_pcf(path: Path | Traversable) -> dict[str, dict]:
         async with aiofiles.open(resolved_path, "r") as file:
             lines = await file.readlines()
 
+    return parse_pcf_lines(lines)
+
+
+def parse_pcf_lines(lines: Iterable[str]) -> dict[str, dict]:
+    """Parse the lines of a PCF file; see `read_pcf()` for the result.
+
+    Raises:
+        ValueError: when a (non-empty) line doesn't have the expected 24 tab-separated fields.
+    """
+
     pcf_dict = {}
     """Content of the pcf.dat file as a dictionary."""
     pcf_mapping = {}
     """Mapping of the parameter mnemonic to the MIB name"""
 
-    for line in lines:
+    for line_number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        if len(fields) != 24:
+            raise ValueError(f"PCF line {line_number} has {len(fields)} tab-separated fields instead of 24.")
         (
             pcf_name,
             pcf_descr,
@@ -58,13 +74,14 @@ async def read_pcf(path: Path | Traversable) -> dict[str, dict]:
             pcf_darc,
             pcf_endian,
             pcf_descr_2,
-        ) = line.split("\t")
+        ) = fields
 
         pcf_dict[pcf_name] = {
             "description": pcf_descr,  # contains the parameter mnemonic
             "description_2": pcf_descr_2.rstrip(),  # Remove trailing newline
             "pid": pcf_pid,  # On-board ID of the telemetry parameter
-            "unit": pcf_unit,  # Engineering unit mnemonic
+            # Engineering unit mnemonic. Some MIBs (e.g. PLATO's MIB 5.2) write a literal NULL for "no unit".
+            "unit": "" if pcf_unit.strip().upper() == "NULL" else pcf_unit,
             "ptc": pcf_ptc,  # Parameter Type Code
             "pfc": pcf_pfc,  # Parameter Format Code
             "width": pcf_width,  # Padded Width in bits
@@ -91,14 +108,31 @@ async def read_pcf(path: Path | Traversable) -> dict[str, dict]:
     return {"pcf": pcf_dict, "mapping": pcf_mapping}
 
 
-async def _main() -> None:
+VDF_FIELDS = ("name", "comment", "domain_id", "release", "issue")
+"""The columns of a SCOS-2000 MIB `vdf.dat` (Version Definition File): VDF_NAME, VDF_COMMENT, VDF_DOMAINID,
+VDF_RELEASE, VDF_ISSUE."""
+
+
+def parse_vdf_lines(lines: Iterable[str]) -> dict[str, str] | None:
+    """Return the version record of a `vdf.dat` (its first non-empty line) by `VDF_FIELDS` name, or `None`.
+
+    Fields missing at the end of the line are left out; the values are kept as they are (not interpreted).
+    """
+
+    for line in lines:
+        if line.strip():
+            values = line.rstrip("\r\n").split("\t")
+            return {name: value.strip() for name, value in zip(VDF_FIELDS, values)}
+    return None
+
+
+async def _main(pcf_path: Path) -> None:
     from egse.env import setup_env
     from pcot import get_camera_setup
     from pcot.setup import load_setup
 
     setup_env()
 
-    pcf_path = Path(__file__).parent.parent / "data" / "mib" / "pcf.dat"
     with Timer():
         pcf_content = await read_pcf(pcf_path)
 
@@ -124,4 +158,8 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(_main())
+    import sys
+
+    if len(sys.argv) != 2:
+        sys.exit("usage: python -m must_tui.mib <path to pcf.dat>")
+    asyncio.run(_main(Path(sys.argv[1]).expanduser()))

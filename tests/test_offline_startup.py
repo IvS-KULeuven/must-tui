@@ -15,7 +15,7 @@ from must_tui.dialogs import ErrorDialog
 
 @pytest.fixture
 def failed_login(monkeypatch):
-    async def fake_login(config_file=None):
+    async def fake_login(**_kwargs):
         return must_app.MustContext()  # authenticated=False, as login() returns on any failure
 
     async def no_catalog_when_offline(*_args, **_kwargs):
@@ -40,7 +40,7 @@ def failed_login(monkeypatch):
 
 
 async def _start_until_error_dialog(app, pilot):
-    for _ in range(200):  # the real startup also reads the bundled pcf.dat, give it up to 10 s
+    for _ in range(200):  # give the real startup up to 10 s
         if isinstance(app.screen, ErrorDialog):
             await pilot.pause()  # laid out, so its buttons can be clicked
             return app.screen

@@ -79,6 +79,10 @@ parameter before the previous one has finished loading, the previous request is 
 the latest selection is loaded. A request is abandoned, and reported in a dialog, when the MUST
 server sends no data for 30 seconds; slow transfers that keep receiving data are not interrupted.
 
+A parameter with many samples (e.g. over a long time range) is fetched in pages; the line above the plot
+shows how many samples have arrived. Press **Escape** to stop: the samples fetched so far are plotted, with a
+warning that the data is incomplete (panning or zooming fetches it again).
+
 ### Parameter Info
 
 The upper-centre panel shows technical details read from the **PCF file of the MIB** for the
@@ -317,7 +321,8 @@ parameters currently loaded, and how long ago the parameter cache was last refre
 On startup the app shows a loading screen while it:
 
 1. Authenticates with the MUST server.
-2. Loads MIB parameter info from the bundled `pcf.dat`.
+2. Loads the mission's MIB parameter info (`pcf.dat`) from its configured source, see
+   [MIB](user.md#mib).
 3. Fetches the parameter catalog.
 
 If authentication fails the app offers the choice to **Abort** or continue in **offline mode**

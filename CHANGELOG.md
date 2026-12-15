@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Parameter metadata
+
+- Fixed: the metadata panel showed the first record MUST returned, which could be another data provider's
+  parameter of the same name; it now shows the mission's own.
+
 ### GUI
 
 - New: `must-gui`, a Qt window to search and plot the parameters (with the `gui` extra:

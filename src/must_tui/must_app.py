@@ -70,6 +70,7 @@ from must_tui.startup_plot import StartupPlot
 from must_tui.datetimes import TimeRange, format_datetime, utc_timestamp
 from must_tui.time_range_input import TimeRangeInput
 from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, parameter_data_range  # noqa: F401 -- also from here
+from must_tui.parameter_metadata import metadata_for_provider
 from must_tui.plotting import MAX_PLOT_POINTS, downsample_min_max  # noqa: F401 -- also imported from here
 from must_tui.search import (  # noqa: F401 -- also imported from here by tests and older code
     FUZZY_MIN_SCORE,
@@ -2342,7 +2343,8 @@ class MUSTApp(App[None]):
                 parameter_metadata = self.screen.query_one(ParameterMetadata)
             except NoMatches:
                 return
-            await parameter_metadata.update_metadata(mib_name, metadata[0] if metadata else {})
+            # One record per data provider that knows the name: show the mission's own.
+            await parameter_metadata.update_metadata(mib_name, metadata_for_provider(metadata, self.DATA_PROVIDER))
         except Exception as exc:
             log.error(f"Loading metadata for parameter {mib_name} failed: {exc!r}")
         self.post_message(ParameterSelected(mib_name))

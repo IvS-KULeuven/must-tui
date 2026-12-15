@@ -5,7 +5,8 @@ import pytest
 from thefuzz import fuzz
 
 import must_tui.must_app as must_app
-from must_tui.must_app import match_options
+import must_tui.search as search_module
+from must_tui.search import match_options
 
 FIELDS = [
     ("CNKA0960 [NC11_TOU_SENSE_1]", "CNKA0960", "NC11_TOU_SENSE_1", "NC11 N-FEE housekeeping parameter TOU sensor 1"),
@@ -59,14 +60,14 @@ def test_invalid_regex_raises():
 @pytest.mark.parametrize("search", ["NC11_CCD1", "ccd1 temperature", "TEMP", "N-FEE", "zzz", "X000000"])
 def test_fuzzy_and_jump_match_the_original_thefuzz_loop(monkeypatch, chunk_size, search):
     # Small chunks exercise the chunk offsets and, in jump mode, the cutoff carried from earlier chunks.
-    monkeypatch.setattr(must_app, "SEARCH_CHUNK_SIZE", chunk_size)
+    monkeypatch.setattr(search_module, "SEARCH_CHUNK_SIZE", chunk_size)
 
     assert match_options(search, FIELDS, "fuzzy") == reference_fuzzy(search, FIELDS)
     assert match_options(search, FIELDS, "jump") == reference_jump(search, FIELDS)
 
 
 def test_jump_picks_the_first_of_equal_best_scores(monkeypatch):
-    monkeypatch.setattr(must_app, "SEARCH_CHUNK_SIZE", 1)
+    monkeypatch.setattr(search_module, "SEARCH_CHUNK_SIZE", 1)
     fields = [("aaa", "", "", ""), ("NC11", "", "", ""), ("bbb", "", "", ""), ("NC11", "", "", "")]
 
     assert match_options("NC11", fields, "jump") == [1]

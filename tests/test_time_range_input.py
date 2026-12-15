@@ -7,6 +7,7 @@ from textual.app import App
 from textual.screen import Screen
 from textual.widgets import Button, Checkbox, Input, OptionList
 
+import must_tui.fetching as fetching
 import must_tui.must_app as must_app
 from must_tui.must_app import ParameterMetadata
 from must_tui.dialogs import TimeRangeDialog
@@ -495,37 +496,11 @@ def test_set_time_range_from_code_sends_nothing():
     _run(test)
 
 
-class _FakePlotter:
-    def __init__(self, series):
-        self.labels = [name for name, _, _ in series]
-        self.time = [t for _, t, _ in series]
-        self.data = [v for _, _, v in series]
-        self.fetched_ranges = [(None, False) for _ in series]
-        self.xlimits = self.ylimits = None
-
-    def clear_plot(self):
-        self.labels, self.time, self.data, self.fetched_ranges = [], [], [], []
-
-    def set_xlimits(self, start, end):
-        self.xlimits = (start, end)
-
-    def set_ylimits(self, ymin, ymax):
-        self.ylimits = (ymin, ymax)
-
-    async def update(self, name, timestamps, values, time_range, truncated=False, redraw=True):
-        self.labels.append(name)
-        self.time.append(timestamps)
-        self.data.append(values)
-        self.fetched_ranges.append((time_range, truncated))
-
-    def replot(self):
-        pass
-
-
 def _app_for_reload(monkeypatch, plotted, server_data, during_fetch=None, truncated_names=frozenset()):
     app = must_app.MUSTApp()
     app.time_range = TimeRange(dt.datetime(2025, 10, 1), dt.datetime(2025, 10, 2))
-    app.plot_widget = _FakePlotter(plotted)
+    for name, timestamps, values in plotted:
+        app.plot_model.add(name, timestamps, values)
     app.notifications = []
     app.notify = lambda message, **kwargs: app.notifications.append(message)
     requests = []
@@ -539,7 +514,7 @@ def _app_for_reload(monkeypatch, plotted, server_data, during_fetch=None, trunca
         if name in server_data:
             yield {"content": [{"data": [{"date": str(ms), "value": v} for ms, v in server_data[name]]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
     return app, requests
 
 
@@ -574,7 +549,7 @@ def test_a_slow_reload_first_says_it_is_reloading(monkeypatch):
         await asyncio.sleep(0.1)
         yield {"content": [{"data": [{"date": str(_ms(2025, 10, 1, 12)), "value": 5.0}]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", slow_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", slow_get_parameter_data)
 
     asyncio.run(app._reload_plotted_parameters())
 
@@ -611,8 +586,7 @@ def test_reload_respects_clear_and_selection_during_the_fetch(monkeypatch):
 
     def clear_then_select_c(app):
         app.plot_widget.clear_plot()
-        plot = app.plot_widget
-        plot.labels, plot.time, plot.data, plot.fetched_ranges = ["C"], [new], [[9.0]], [(None, False)]
+        app.plot_model.add("C", new, [9.0])
 
     app, _ = _app_for_reload(monkeypatch, [("A", old, [1.0])], server_data, during_fetch=clear_then_select_c)
 

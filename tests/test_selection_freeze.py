@@ -10,6 +10,7 @@ from textual.app import App
 from textual.widgets import OptionList
 
 import must_tui.must as must
+import must_tui.fetching as fetching
 import must_tui.must_app as must_app
 from must_tui.matplotlib_bridge import MatplotlibPlotter, plot_title
 from must_tui.must_app import (
@@ -391,7 +392,7 @@ def test_plot_parameter_refuses_start_after_end(monkeypatch):
         fetched.append(args)
         yield {}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
 
     asyncio.run(app._plot_parameter("CNKA0966"))
 
@@ -411,7 +412,7 @@ def test_plot_parameter_fetches_with_pagination(monkeypatch):
         calls.append((name, start, end, paginated))
         yield {"content": [{"data": [{"date": str(_ms(2025, 12, 2, 1)), "value": 1.0}]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
 
     asyncio.run(app._plot_parameter("CNKA0966"))
 
@@ -429,7 +430,7 @@ def test_plot_parameter_notifies_when_the_data_is_truncated(monkeypatch):
             truncated.append(True)
         yield {"content": [{"data": [{"date": str(_ms(2025, 12, 2, 1)), "value": 1.0}]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
 
     asyncio.run(app._plot_parameter("CNKA0966"))
 
@@ -448,7 +449,7 @@ def test_plot_parameter_does_not_notify_when_the_data_is_complete(monkeypatch):
     async def fake_get_parameter_data(_ctx, _provider, name, start, end, paginated=False, truncated=None):
         yield {"content": [{"data": [{"date": str(_ms(2025, 12, 2, 1)), "value": 1.0}]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
 
     asyncio.run(app._plot_parameter("CNKA0966"))
 
@@ -561,7 +562,7 @@ def test_plot_parameter_shows_a_spinner_and_the_sample_count(monkeypatch):
         data = [{"date": str(sample_epoch_ms + h * 3_600_000), "value": float(h)} for h in range(24)]
         yield {"content": [{"data": data}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
 
     async def run():
         async with app.run_test(size=(120, 30)) as pilot:

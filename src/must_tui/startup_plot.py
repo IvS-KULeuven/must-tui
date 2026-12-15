@@ -6,7 +6,7 @@ import datetime
 import re
 from dataclasses import dataclass
 
-from must_tui.time_range_input import TimeRange, parse_datetime, relative_anchor
+from must_tui.datetimes import TimeRange, parse_datetime, relative_anchor
 
 BACKENDS = {"tui": "textual", "matplotlib": "matplotlib"}
 """Command-line backend name → `MUSTApp.plot_backend`."""

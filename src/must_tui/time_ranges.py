@@ -13,9 +13,9 @@ import json
 import os
 from pathlib import Path
 
-from textual import log
+from egse.log import logger
 
-from must_tui.time_range_input import TimeRange, format_datetime, parse_datetime, utc_now
+from must_tui.datetimes import TimeRange, format_datetime, parse_datetime, utc_now
 
 MAX_RECENT_TIME_RANGES = 10
 """How many distinct recently applied time ranges are remembered."""
@@ -143,7 +143,7 @@ def load_recent_time_ranges(path: str | Path | None = None) -> list[TimeRange]:
     except FileNotFoundError:
         return []
     except (OSError, ValueError) as exc:
-        log.warning(f"Could not read the recent time ranges from {history_path}: {exc}")
+        logger.warning(f"Could not read the recent time ranges from {history_path}: {exc}")
         return []
 
     entries = content.get("recent", []) if isinstance(content, dict) else []
@@ -180,6 +180,6 @@ def save_recent_time_ranges(recent: list[TimeRange], path: str | Path | None = N
         tmp_path.write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
         tmp_path.replace(history_path)
     except OSError as exc:
-        log.warning(f"Could not save the recent time ranges to {history_path}: {exc}")
+        logger.warning(f"Could not save the recent time ranges to {history_path}: {exc}")
         return False
     return True

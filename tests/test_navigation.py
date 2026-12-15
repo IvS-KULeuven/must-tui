@@ -10,6 +10,7 @@ import plotext
 import pytest
 from textual.widgets import Input
 
+import must_tui.fetching as fetching
 import must_tui.must_app as must_app
 from must_tui.must_app import ParameterMetadata, TimeRangePlotter, format_binding_key, load_help_markdown
 from must_tui.time_range_input import TimeRange, format_datetime
@@ -157,7 +158,7 @@ def nav_app(monkeypatch):
         yield {"content": [{"data": data}]}
 
     monkeypatch.setattr(must_app.MUSTApp, "_initialize_and_show_main_screen", fake_initialize)
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
     app = must_app.MUSTApp()
     app.time_range = DAY
     return app, fetches, truncate

@@ -9,7 +9,7 @@ import inspect
 import re
 from itertools import cycle
 from pathlib import Path
-from typing import Any, Callable, Iterable, cast
+from typing import Any, Iterable, cast
 
 from egse.env import bool_env
 from rich.cells import cell_len
@@ -27,8 +27,6 @@ from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, 
 from textual.widgets.option_list import Option
 from textual.worker import WorkerCancelled, WorkerFailed
 from textual_plotext import PlotextPlot as PlotWidget
-# rapidfuzz is not a direct dependency: it is the scoring engine that `thefuzz` (a dependency) is built on.
-from rapidfuzz import fuzz as rf_fuzz, process
 # plotext is not a direct dependency: it is the plotting engine textual-plotext (a dependency) wraps. Used
 # directly for colorize(): textual_plotext.Plot.colorize() forwards to it with the wrong keyword and always
 # raises TypeError.
@@ -46,15 +44,13 @@ from must_tui.dialogs import (
 )
 from must_tui.matplotlib_bridge import MatplotlibPlotter, can_open_matplotlib_window
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async, mib_info_markdown
-from must_tui.parameter_cache import get_parameter_cache_updated_at
+from must_tui.parameter_cache import format_cache_age, get_parameter_cache_updated_at  # noqa: F401 -- also from here
 from must_tui.plugin_context import CommandContext
 from must_tui.series import (
     DerivedParameter,
     FetchResult,
-    derived_parameter_info,
     derived_parameter_metadata,
     derived_parameters_from_plugin,
-    fetch_derived,
 )
 from must_tui.plugins import (
     LoadedPlugin,
@@ -65,9 +61,22 @@ from must_tui.plugins import (
     installed_plugins,
     parameter_groups_from_plugin,
 )
+from must_tui.catalog import ParameterCatalog
+from must_tui.plot_model import PlotModel, merge_reload, plot_summary, reload_outcome
+from must_tui.fetching import MAX_PARALLEL_FETCHES, Fetcher  # noqa: F401 -- also imported from here
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
-from must_tui.time_range_input import TimeRange, TimeRangeInput, format_datetime, parse_datetime, utc_timestamp
+from must_tui.datetimes import TimeRange, format_datetime, utc_timestamp
+from must_tui.time_range_input import TimeRangeInput
+from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, parameter_data_range  # noqa: F401 -- also from here
+from must_tui.plotting import MAX_PLOT_POINTS, downsample_min_max  # noqa: F401 -- also imported from here
+from must_tui.search import (  # noqa: F401 -- also imported from here by tests and older code
+    FUZZY_MIN_SCORE,
+    MAX_FUZZY_MATCHES,
+    SEARCH_CHUNK_SIZE,
+    SearchFields,
+    match_options,
+)
 from must_tui.time_ranges import (
     add_recent_time_range,
     data_range_presets,
@@ -84,9 +93,7 @@ from must_tui.time_ranges import (
 # from egse.system import title_to_kebab
 from must_tui.must import (
     MustContext,
-    get_parameter_data,
     get_parameter_metadata,
-    get_raw_data_with_timestamp,
     load_parameter_catalog_async,
     login,
     reset_parameter_cache,
@@ -98,19 +105,11 @@ PARAMETER_INFO_FIELDS = """
 """.split()
 """The names of the fields in the pcf.dat file of the MIB. Used to display parameter info."""
 
-PARAMETER_METADATA_FIELDS = """
-    description data-type first-sample last-sample subsystem id unit parameter-type name provider
-""".split()
-"""The names of the fields in the parameter metadata obtained from the MUST server."""
-
 PLOTTED_SAMPLES_FIELD = "plotted-samples"
 """Row key for the (locally computed, not server-provided) sample count shown in `ParameterMetadata`."""
 
 
 VERBOSE_DEBUG = bool_env("VERBOSE_DEBUG", False)
-
-MAX_PLOT_POINTS = 1000
-"""Maximum number of points per series drawn in the terminal plot. Rendering cost grows with the number of points."""
 
 MAX_VISIBLE_OPTIONS = 500
 """Maximum number of parameters shown in the option list. Refilling the list with all ~70k parameters takes seconds."""
@@ -120,25 +119,6 @@ SHOW_ALL_MATCHES_ID = "__show_all_matches__"
 
 PARAMETER_CACHE_MAX_AGE = datetime.timedelta(days=1)
 """The parameter catalog is re-downloaded at startup only when the cache is older than this. Press 'r' to force it."""
-
-
-def format_cache_age(updated_at: datetime.datetime | None) -> str:
-    """Return a short, human-readable age for a (timezone-aware) cache timestamp, for the status bar."""
-
-    if updated_at is None:
-        return "never"
-
-    seconds = (datetime.datetime.now(datetime.timezone.utc) - updated_at).total_seconds()
-    if seconds < 60:
-        return "just now"
-    minutes = int(seconds // 60)
-    if minutes < 60:
-        return f"{minutes}m ago"
-    hours = int(minutes // 60)
-    if hours < 24:
-        return f"{hours}h ago"
-    days = int(hours // 24)
-    return f"{days}d ago"
 
 
 HELP_KEYBINDINGS_PLACEHOLDER = "<!-- KEYBINDINGS -->"
@@ -217,127 +197,12 @@ def load_help_markdown(plugin_name: str | None = None, plugin_commands: list[Plu
 SEARCH_DEBOUNCE = 0.15
 """Seconds to wait after the last keystroke before searching, so typing a word searches once instead of per key."""
 
-MAX_FUZZY_MATCHES = 100
-FUZZY_MIN_SCORE = 50
-
-SEARCH_CHUNK_SIZE = 4096
-"""Number of options scored per rapidfuzz call; each call blocks the UI thread until it returns (a few ms)."""
-
-SearchFields = tuple[str, str, str, str]
-"""The option label, MIB name, the label's bracketed description, and PCF description_2 of one parameter.
-
-The bracketed description is also a substring of the label (`"{mib_name} [{description}]"`), but as its own,
-separately-anchorable field: an anchored regex like `^NC01_FRAME` can otherwise never match it, since `^` on
-the label only ever matches at the mib_name's position (position 0), not at the bracket's.
-"""
-
-
-def match_options(search: str, fields: list[SearchFields], mode: str) -> list[int]:
-    """Return the indices into `fields` that match `search`.
-
-    Modes:
-
-    - "regex": all options where the case-insensitive regex matches one of the fields, in list order.
-      Raises re.error for an invalid pattern.
-    - "fuzzy": at most MAX_FUZZY_MATCHES options scoring above FUZZY_MIN_SCORE, best first.
-    - "jump": the single best-scoring option (the first one when scores tie), or nothing for an empty list.
-
-    The fuzzy score of an option is the highest `partial_ratio` over its fields, rounded like `thefuzz` does.
-    This is a pure function, so it can run on a worker thread.
-    """
-
-    if mode == "regex":
-        pattern = re.compile(search, re.IGNORECASE).search
-        return [
-            idx
-            for idx, (label, name, description, description_2) in enumerate(fields)
-            if pattern(label) or pattern(name) or pattern(description) or pattern(description_2)
-        ]
-
-    # rapidfuzz scores many strings in one C call; `thefuzz.fuzz.partial_ratio` is the same scorer, one pair at a time.
-    # A C call holds the GIL until it returns, so the options are scored in chunks to let the UI thread run in between.
-    # Options that score too low to be selected are skipped: below FUZZY_MIN_SCORE in fuzzy mode, and below the best
-    # score so far in jump mode, where the first option with the best score wins.
-    best: dict[int, int] = {}
-    jump_idx, jump_score = None, -1
-    for offset in range(0, len(fields), SEARCH_CHUNK_SIZE):
-        cutoff = FUZZY_MIN_SCORE if mode == "fuzzy" else max(jump_score - 0.5, 0)
-        chunk_best: dict[int, int] = {}
-        for column in zip(*fields[offset : offset + SEARCH_CHUNK_SIZE]):
-            for _, score, idx in process.extract(
-                search, column, scorer=rf_fuzz.partial_ratio, processor=None, limit=None, score_cutoff=cutoff
-            ):
-                chunk_best[offset + idx] = max(chunk_best.get(offset + idx, 0), int(round(score)))
-        if mode == "jump":
-            for idx in sorted(chunk_best):
-                if chunk_best[idx] > jump_score:
-                    jump_idx, jump_score = idx, chunk_best[idx]
-        else:
-            best.update(chunk_best)
-
-    if mode == "jump":
-        return [] if jump_idx is None else [jump_idx]
-
-    scored = sorted((idx for idx, score in best.items() if score > FUZZY_MIN_SCORE), key=lambda idx: (-best[idx], idx))
-    return scored[:MAX_FUZZY_MATCHES]
-
-
 class ParameterSelected(Message):
     """Message sent when a parameter is selected from the option list."""
 
     def __init__(self, parameter_name: str) -> None:
         super().__init__()
         self.parameter_name = parameter_name
-
-
-def parameter_data_range(metadata: dict) -> TimeRange:
-    """The `TimeRange` spanning a parameter's `first-sample`/`last-sample`, as reported by MUST's metadata.
-
-    Raises:
-        ValueError: with a message that can be shown to the user, when the metadata has no (valid) sample range.
-    """
-
-    if metadata.get("data-type") == "derived":
-        raise ValueError("A derived parameter has no data range on MUST.")
-    first_sample, last_sample = metadata.get("first-sample"), metadata.get("last-sample")
-    if not isinstance(first_sample, str) or not isinstance(last_sample, str):
-        raise ValueError("Select a parameter with data on MUST first.")
-
-    new_range = TimeRange(parse_datetime(first_sample), parse_datetime(last_sample))
-    if not new_range.is_valid():
-        raise ValueError(
-            f"The parameter's first sample ({first_sample}) is not before its last sample ({last_sample})."
-        )
-    return new_range
-
-
-def downsample_min_max(
-    timestamps: list[datetime.datetime], values: list[float], max_points: int = MAX_PLOT_POINTS
-) -> tuple[list[datetime.datetime], list[float]]:
-    """Reduce a series to at most `max_points` points, keeping the minimum and maximum of each bucket.
-
-    Unlike taking every n-th sample, this keeps spikes and dips visible in the plot.
-    """
-
-    count = len(values)
-    if count <= max_points:
-        return timestamps, values
-
-    buckets = max_points // 2
-    out_time: list[datetime.datetime] = []
-    out_values: list[float] = []
-    for bucket in range(buckets):
-        lo = bucket * count // buckets
-        hi = (bucket + 1) * count // buckets
-        if lo >= hi:
-            continue
-        i_min = min(range(lo, hi), key=values.__getitem__)
-        i_max = max(range(lo, hi), key=values.__getitem__)
-        for idx in sorted({i_min, i_max}):
-            out_time.append(timestamps[idx])
-            out_values.append(values[idx])
-
-    return out_time, out_values
 
 
 class ParameterMetadata(Static):
@@ -473,9 +338,6 @@ NAVIGATION_DEBOUNCE = 0.3
 RELOAD_NOTICE_DELAY = 1.0
 """Seconds a reload may take before "Reloading…" is shown; a quicker one only shows its result, one notification."""
 
-MAX_PARALLEL_FETCHES = 3
-"""How many parameters are fetched from MUST at the same time. MUST link documents no limit; kept small on purpose."""
-
 PLOT_MATCHES_CONFIRM = 20
 """Plotting all matches asks first when there are more than this many new parameters."""
 
@@ -579,20 +441,51 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
     points_only: var[bool] = var(False)
     """Draw the samples only (scatter), without lines connecting consecutive samples."""
 
-    def __init__(self, must_ctx: MustContext) -> None:
+    def __init__(self, must_ctx: MustContext, plot_model: PlotModel | None = None) -> None:
+        """`plot_model` holds what is plotted (the app's, shared with the other views); a new one without."""
+
         super().__init__()
         self.must_ctx = must_ctx
+        self.plot_model = plot_model if plot_model is not None else PlotModel()
         self.title: str = "Parameter Data Plot"
-        self.data: list[list[float]] = []
-        self.time: list[list[datetime.datetime]] = []
-        self.labels: list[str] = []
-        self.fetched_ranges: list[tuple[TimeRange | None, bool]] = []
-        """Per series: the time range its data was fetched for (None: unknown), and whether that fetch was truncated."""
         self.display_series: list[tuple[list[float], list[float]]] = []
-        """Per series, the part within `xlimits` (all of it without limits), downsampled, with UTC POSIX timestamps
-        (see `time_axis_ticks()`), as drawn by plotext. Rebuilt for new limits by `refresh_detail()`."""
-        self.xlimits: tuple[datetime.datetime, datetime.datetime] | None = None
-        self.ylimits: tuple[float, float] | None = None
+        """Per series of the model, the part within `xlimits` (all of it without limits), downsampled, with UTC POSIX
+        timestamps (see `time_axis_ticks()`), as drawn by plotext. Rebuilt from the model by `refresh_detail()`."""
+
+    # The model's state, as parallel lists (read-only views): the API this widget had before the model existed.
+
+    @property
+    def labels(self) -> list[str]:
+        return [series.name for series in self.plot_model.series]
+
+    @property
+    def time(self) -> list[list[datetime.datetime]]:
+        return [series.timestamps for series in self.plot_model.series]
+
+    @property
+    def data(self) -> list[list[float]]:
+        return [series.values for series in self.plot_model.series]
+
+    @property
+    def fetched_ranges(self) -> list[tuple[TimeRange | None, bool]]:
+        """Per series: the time range its data was fetched for (None: unknown), and whether that fetch was truncated."""
+        return [(series.fetched_range, series.truncated) for series in self.plot_model.series]
+
+    @property
+    def xlimits(self) -> tuple[datetime.datetime, datetime.datetime] | None:
+        return self.plot_model.xlimits
+
+    @xlimits.setter
+    def xlimits(self, value: tuple[datetime.datetime, datetime.datetime] | None) -> None:
+        self.plot_model.xlimits = value
+
+    @property
+    def ylimits(self) -> tuple[float, float] | None:
+        return self.plot_model.ylimits
+
+    @ylimits.setter
+    def ylimits(self, value: tuple[float, float] | None) -> None:
+        self.plot_model.ylimits = value
 
     def set_context(self, must_ctx: MustContext) -> None:
         self.must_ctx = must_ctx
@@ -603,10 +496,7 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
         self.refresh()
 
     def clear_plot(self) -> None:
-        self.data = []
-        self.time = []
-        self.labels = []
-        self.fetched_ranges = []
+        self.plot_model.clear()
         self.display_series = []
         self.title = colored_plot_title(self.labels)
         self.plt.clear_data()
@@ -647,17 +537,10 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
         With `redraw=False` the plot isn't redrawn: call `replot()` after adding several series.
         """
 
-        # Sorted by time, for the bisect in _display_part(). Not documented by MUST link, so don't rely on it.
-        if any(later < earlier for earlier, later in zip(timestamps, timestamps[1:])):
-            pairs = sorted(zip(timestamps, values), key=lambda pair: pair[0])
-            timestamps, values = [time for time, _ in pairs], [value for _, value in pairs]
-
-        self.time.append(timestamps)
-        self.data.append(values)
-        self.labels.append(par_name)
-        self.fetched_ranges.append((time_range, truncated))
+        # The model sorts it by time, for the bisect in _display_part().
+        series = self.plot_model.add(par_name, timestamps, values, time_range, truncated)
         self.title = colored_plot_title(self.labels)
-        self.display_series.append(self._display_part(timestamps, values))
+        self.display_series.append(self._display_part(series.timestamps, series.values))
 
         log.info(f"Updating plot for {par_name} with {len(values)} data points, {max(values)=}.")
 
@@ -722,29 +605,29 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
         return [utc_timestamp(time) for time in display_time], display_values
 
     def refresh_detail(self) -> None:
-        """Redraw every series for the current `xlimits` from its full-resolution data.
+        """Redraw every series for the current `xlimits` from its full-resolution data (in the model).
 
-        After zooming in without fetching again, this shows the detail the earlier, wider downsampling left out.
+        After zooming in without fetching again, this shows the detail the earlier, wider downsampling left out. Also
+        what to call after the model's series were changed directly (see `MUSTApp._show_plot_model()`).
         """
 
+        self.title = colored_plot_title(self.labels)
         self.display_series = [self._display_part(time, data) for time, data in zip(self.time, self.data)]
         self.replot()
 
     def covers(self, time_range: TimeRange) -> bool:
-        """Whether every plotted series already has all its data for `time_range`, so it needn't be fetched again."""
+        """Whether every plotted series already has all its data for `time_range` (see `PlotModel.covers()`)."""
 
-        return all(
-            fetched is not None and not truncated and fetched.start <= time_range.start and time_range.end <= fetched.end
-            for fetched, truncated in self.fetched_ranges
-        )
+        return self.plot_model.covers(time_range)
 
     def action_navigate(self, action: str, amount: float, divisor: int = 1) -> None:
         """Post `Navigate(action, amount / divisor)`; the divisor because binding arguments must be literals."""
 
         self.post_message(self.Navigate(action, amount / divisor))
 
-    async def _watch_marker(self) -> None:
-        """React to the marker being changed."""
+    def _watch_marker(self) -> None:
+        """React to the marker being changed. Not async: it only redraws, and an async watcher on a plotter that
+        isn't mounted (as in tests) was never awaited ("coroutine ... was never awaited" warnings)."""
         self.replot()
 
     def _watch_points_only(self) -> None:
@@ -945,6 +828,125 @@ class MUSTApp(App[None]):
     plot_maximized: var[bool] = var(False)
     """Whether the plot area (plot + its controls) is maximized, hiding the rest of the main screen."""
 
+    # --- the catalog's state under the names the app (and its tests, and older code) used before it moved ----------
+
+    @property
+    def pars_catalog(self) -> dict[str, dict]:
+        """MUST's parameters (`catalog.parameters`)."""
+        return self.catalog.parameters
+
+    @pars_catalog.setter
+    def pars_catalog(self, value: dict[str, dict]) -> None:
+        self.catalog.parameters = value
+
+    @property
+    def pars_info(self) -> dict:
+        """The MIB's PCF (`catalog.mib`)."""
+        return self.catalog.mib
+
+    @pars_info.setter
+    def pars_info(self, value: dict) -> None:
+        self.catalog.mib = value
+
+    @property
+    def derived(self) -> dict[str, DerivedParameter]:
+        """The plugin's derived parameters (`catalog.derived`)."""
+        return self.catalog.derived
+
+    @derived.setter
+    def derived(self, value: dict[str, DerivedParameter]) -> None:
+        self.catalog.derived = value
+
+    @property
+    def pars_mapping(self) -> dict[str, str]:
+        """Label → MIB name (`catalog.label_to_name`)."""
+        return self.catalog.label_to_name
+
+    @pars_mapping.setter
+    def pars_mapping(self, value: dict[str, str]) -> None:
+        self.catalog.label_to_name = value
+
+    @property
+    def pars_descriptions(self) -> dict[str, str]:
+        """MIB name → label description (`catalog.descriptions`)."""
+        return self.catalog.descriptions
+
+    @pars_descriptions.setter
+    def pars_descriptions(self, value: dict[str, str]) -> None:
+        self.catalog.descriptions = value
+
+    @property
+    def all_options(self) -> list[str]:
+        """Every parameter's label (`catalog.all_labels`)."""
+        return self.catalog.all_labels
+
+    @all_options.setter
+    def all_options(self, value: list[str]) -> None:
+        self.catalog.all_labels = value
+
+    @property
+    def all_search_fields(self) -> list[SearchFields]:
+        """`catalog.all_search_fields`."""
+        return self.catalog.all_search_fields
+
+    @all_search_fields.setter
+    def all_search_fields(self, value: list[SearchFields]) -> None:
+        self.catalog.all_search_fields = value
+
+    @property
+    def parameter_groups(self) -> dict[str, frozenset[str]]:
+        """The plugin's groups (`catalog.groups`)."""
+        return self.catalog.groups
+
+    @parameter_groups.setter
+    def parameter_groups(self, value: dict[str, frozenset[str]]) -> None:
+        self.catalog.groups = value
+
+    @property
+    def group(self) -> str | None:
+        """The selected group (`catalog.group`)."""
+        return self.catalog.group
+
+    @group.setter
+    def group(self, value: str | None) -> None:
+        self.catalog.group = value
+
+    @property
+    def options(self) -> list[str]:
+        """The labels in the parameter list: the selected group's (`catalog.labels`)."""
+        return self.catalog.labels
+
+    @options.setter
+    def options(self, value: list[str]) -> None:
+        self.catalog.labels = value
+
+    @property
+    def search_fields(self) -> list[SearchFields]:
+        """`catalog.search_fields`."""
+        return self.catalog.search_fields
+
+    @search_fields.setter
+    def search_fields(self, value: list[SearchFields]) -> None:
+        self.catalog.search_fields = value
+
+    @property
+    def marked(self) -> dict[str, None]:
+        """The marked parameters, in marking order (`catalog.marked`)."""
+        return self.catalog.marked
+
+    @marked.setter
+    def marked(self, value: dict[str, None]) -> None:
+        self.catalog.marked = value
+
+    @property
+    def must_ctx(self) -> MustContext:
+        """The MUST link session (`fetcher.ctx`): set when logging in."""
+        return self.fetcher.ctx
+
+    @must_ctx.setter
+    def must_ctx(self, value: MustContext) -> None:
+        self.fetcher.ctx = value
+
     def __init__(
         self,
         config_file: Path | None = None,
@@ -973,9 +975,16 @@ class MUSTApp(App[None]):
             mission=None if self.profile.legacy else self.profile.name
         )
         self.offline_mode = False
-        self.must_ctx: MustContext = MustContext()
         self.pars: dict[str, dict] = {}
-        self.pars_info: dict = {}
+        self.catalog = ParameterCatalog()
+        """The parameters offered: MUST's catalog, described by the MIB, plus derived ones; groups and marks."""
+        self.fetcher = Fetcher(
+            self.DATA_PROVIDER,
+            self.catalog,
+            on_progress=self._render_fetch_progress,
+            on_busy=self.refresh_bindings,  # Escape is only bound while a fetch runs (`check_action()`)
+        )
+        """Fetches parameter data from MUST; holds the MUST link session (`must_ctx`)."""
         self.mib: MibLoadResult = MibLoadResult()
         """The loaded MIB and where it came from; `pars_info` is its PCF."""
         self.plugin: LoadedPlugin | None = None
@@ -990,41 +999,19 @@ class MUSTApp(App[None]):
         """The keys bound to plugin commands, removed again when the plugin changes."""
         self._plugin_warnings: list[str] = []
         """Problems with the plugin's commands at startup, shown once the main screen is up."""
-        self._fetch_stops: dict[asyncio.Event, str] = {}
-        """The running fetches that Escape can stop, with their progress text (see `_stoppable_fetch()`)."""
-        self._fetch_slots = asyncio.Semaphore(MAX_PARALLEL_FETCHES)
-        """Limits the MUST requests running at once (held per MUST parameter in `_fetch_must_data()`, never per
-        derived parameter: one holding a slot while its inputs wait for one could deadlock). Per app, not per
-        module: it binds to the event loop it is first used in."""
         self.selected_parameter: str | None = None
-        self.derived: dict[str, DerivedParameter] = {}
-        """The plugin's derived parameters by name (not in `pars_catalog`: that's MUST's, and shared with the REPL)."""
         """The MIB name of the parameter last picked (in the list, or by a plugin command)."""
-        self.pars_catalog: dict = {}
-        self.pars_mapping: dict = {}
-        self.pars_descriptions: dict[str, str] = {}
-        self.all_options: list[str] = []
-        """Every parameter's label, sorted; `options` is the part of it in the selected `group`."""
-        self.all_search_fields: list[SearchFields] = []
-        """`search_fields` for `all_options`."""
-        self.parameter_groups: dict[str, frozenset[str]] = {}
-        """Group name → MIB names, from the plugin's `parameter_groups` hook (in its order); empty without groups."""
-        self.group: str | None = None
-        """The selected parameter group; `None` = all parameters."""
-        self.options: list[str] = sorted(self.pars_mapping.keys())
-        """The labels in the parameter list: those of the selected group, or all. Search and jump work on these."""
-        self.search_fields: list[SearchFields] = []
         self.jump = False
         self._jump_window_start: int | None = None
-        self._current_matches: list[str] = self.options
-        self.marked: dict[str, None] = {}
-        """The marked parameters' MIB names, in the order they were marked (a dict as an ordered set). Space in the
-        parameter list marks/unmarks; Ctrl+Y plots them. Marks stay when the search or group changes."""
+        self._current_matches: list[str] = self.catalog.labels
         self._search_generation: int = 0
         self.fuzz = False
         self.markers = cycle(self.MARKERS.keys())
-        self.plot_widget: TimeRangePlotter = TimeRangePlotter(self.must_ctx)
-        self.matplotlib_plotter = MatplotlibPlotter(describe=self._legend_description)
+        self.plot_model = PlotModel()
+        """What is plotted: the series, the range shown, a locked Y range. The TUI plot draws it; the Matplotlib
+        window gets a copy of it (`sync_from_plotter()`)."""
+        self.plot_widget: TimeRangePlotter = TimeRangePlotter(self.must_ctx, self.plot_model)
+        self.matplotlib_plotter = MatplotlibPlotter(describe=self.catalog.mib_description)
         self.plot_backend = "textual"
         self._latest_recent_from_navigation = False
         """Whether the first of `recent_time_ranges` was added by pan/zoom (see `_remember_time_range()`)."""
@@ -1074,7 +1061,7 @@ class MUSTApp(App[None]):
         self._set_loading_status("Loading MIB parameter info…")
         # A stale cached copy is used as is, and refreshed in the background once the main screen shows.
         self._apply_mib(await load_mib_async(self.profile, allow_stale=True))
-        log.info(f"MIB for mission {self.profile.name}: {len(self.pars_info)} PCF entries ({self.mib.origin}).")
+        log.info(f"MIB for mission {self.profile.name}: {len(self.catalog.mib)} PCF entries ({self.mib.origin}).")
 
         self._set_loading_status("Loading parameter catalog…")
         if self.offline_mode:
@@ -1138,7 +1125,7 @@ class MUSTApp(App[None]):
                 with contextlib.suppress(WorkerCancelled, WorkerFailed):
                     await worker.wait()
 
-        names, unmatched = await asyncio.to_thread(self.match_parameter_names, plot.patterns)
+        names, unmatched = await asyncio.to_thread(self.catalog.match_names, plot.patterns)
         controls = self._get_main_controls()
         if controls is not None:
             controls[0].value = "|".join(plot.patterns)  # the search box: the list shows the matches
@@ -1152,29 +1139,13 @@ class MUSTApp(App[None]):
         if names:
             self.plot_parameters(names)
 
-    def match_parameter_names(self, patterns: tuple[str, ...]) -> tuple[list[str], list[str]]:
-        """The parameters (MIB names, in pattern then list order, no repeats) that the regex `patterns` match, as
-        the search box matches, and the patterns that match nothing. Pure on the catalog: can run on a thread."""
-
-        names: dict[str, None] = {}
-        unmatched = []
-        options, fields, mapping = self.all_options, self.all_search_fields, self.pars_mapping
-        for pattern in patterns:
-            indices = match_options(pattern, fields, "regex")
-            if not indices:
-                unmatched.append(pattern)
-            for index in indices:
-                if options[index] in mapping:
-                    names[mapping[options[index]]] = None
-        return list(names), unmatched
-
     def _apply_mib(self, result: MibLoadResult) -> None:
         """Use `result` as the MIB: for the parameter info panel, and the descriptions in the parameter list."""
 
         self.mib = result
-        self.pars_info = result.pcf
-        if self.pars_catalog:
-            self._apply_parameter_catalog(self.pars_catalog)  # the labels use PCF descriptions; updates status bar
+        self.catalog.mib = result.pcf
+        if self.catalog.parameters:
+            self._apply_parameter_catalog(self.catalog.parameters)  # the labels use PCF descriptions; updates status bar
         else:
             self._update_status_bar()
 
@@ -1187,7 +1158,7 @@ class MUSTApp(App[None]):
         result = await load_mib_async(self.profile, force_refresh=force_refresh)
         if result.warning:
             self.notify(result.warning, title="MIB", severity="warning")
-        if result.pcf or not self.pars_info:  # never replace a loaded MIB by none
+        if result.pcf or not self.catalog.mib:  # never replace a loaded MIB by none
             self._apply_mib(result)
         if force_refresh and not result.warning:
             self.notify(f"MIB reloaded: {len(result.pcf):,} PCF entries ({result.origin}).", title="MIB")
@@ -1218,9 +1189,9 @@ class MUSTApp(App[None]):
     def _parameter_count_label(self) -> str:
         """`"70,000 parameters"`, or `"753 of 70,000 parameters in <group>"` with a group selected."""
 
-        if self.group is None:
-            return f"{len(self.options):,} parameters"
-        return f"{len(self.options):,} of {len(self.all_options):,} parameters in {self.group}"
+        if self.catalog.group is None:
+            return f"{len(self.catalog.labels):,} parameters"
+        return f"{len(self.catalog.labels):,} of {len(self.catalog.all_labels):,} parameters in {self.catalog.group}"
 
     def _plugin_label(self) -> str:
         """`" · plugin: <name>"` for a loaded plugin, `"... (not loaded)"` for one that failed, else empty."""
@@ -1257,7 +1228,7 @@ class MUSTApp(App[None]):
     def _apply_parameter_catalog(self, catalog: dict[str, dict[str, str]]) -> None:
         """Use `catalog` (MUST's parameters): rebuild the list, and ask the plugin for its groups and derived ones."""
 
-        self.pars_catalog = catalog
+        self.catalog.parameters = catalog
         self._build_options()
         if self.plugin is not None and self.plugin.has_hook("parameter_groups"):
             self.update_parameter_groups()
@@ -1267,66 +1238,28 @@ class MUSTApp(App[None]):
     def _build_options(self) -> None:
         """Build the parameter list's labels (MUST's parameters and the derived ones) and refill the list."""
 
-        catalog = self.pars_catalog
-        self.pars_mapping = {}
-        self.pars_descriptions = {}
         plugin = self.plugin if self.plugin is not None and self.plugin.has_hook("parameter_description") else None
-
-        for mib_name, metadata in sorted(catalog.items()):
-            must_description = (metadata.get("description") or "").strip()
-            mib_info = self.pars_info.get(mib_name, {}) if isinstance(self.pars_info, dict) else {}
-            pcf_description = str(mib_info.get("description", "")).strip()
-            pcf_description_2 = str(mib_info.get("description_2", "")).strip()
-
-            # Prefer MUST description unless it is empty or just repeats the name.
-            description = must_description
-            if not description or description.casefold() == mib_name.casefold():
-                description = pcf_description or pcf_description_2
-            if plugin is not None:
-                plugin_description = plugin.call("parameter_description", mib_name, metadata, mib_info)
-                if isinstance(plugin_description, str) and plugin_description.strip():
-                    description = plugin_description.strip()
-            if not description:
-                description = "no description"
-            self.pars_descriptions[mib_name] = description
-
-            label = f"{mib_name} [{description}]"
-            if label in self.pars_mapping and self.pars_mapping[label] != mib_name:
-                label = f"{label} ({mib_name})"
-            self.pars_mapping[label] = mib_name
-
-        for name, parameter in self.derived.items():
-            description = f"derived: {parameter.description}"
-            self.pars_descriptions[name] = description
-            self.pars_mapping[f"{name} [{description}]"] = name
-
-        self.all_options = sorted(self.pars_mapping.keys())
-        known = set(self.pars_mapping.values())
-        self.marked = {name: None for name in self.marked if name in known}  # e.g. a previous plugin's derived ones
+        describe = (lambda *args: plugin.call("parameter_description", *args)) if plugin is not None else None
+        self.catalog.rebuild(describe)
         self._update_marked_title()
-        self.all_search_fields = [self._option_search_fields(opt) for opt in self.all_options]
-        self._apply_group_filter()
+        self._refresh_parameter_list()
 
     def _apply_group_filter(self) -> None:
-        """Set `options`/`search_fields` to the selected group's part of all parameters, and refill the list."""
+        """Offer the selected group's part of all parameters, and refill the list."""
 
-        members = self.parameter_groups.get(self.group) if self.group is not None else None
-        if members is None:
-            self.options = self.all_options
-            self.search_fields = self.all_search_fields
-        else:
-            indices = [
-                index for index, label in enumerate(self.all_options) if self.pars_mapping.get(label) in members
-            ]
-            self.options = [self.all_options[index] for index in indices]
-            self.search_fields = [self.all_search_fields[index] for index in indices]
+        self.catalog.apply_group_filter()
+        self._refresh_parameter_list()
+
+    def _refresh_parameter_list(self) -> None:
+        """Show `options` (the catalog's labels) in the list again, searched by the search text; status bar."""
+
         self._jump_window_start = None
-        self._current_matches = self.options
+        self._current_matches = self.catalog.labels
         controls = self._get_main_controls()
         if controls is not None:
             search_input, option_list = controls
             if search_input.value == "":
-                option_list.set_options(self._list_options(self.visible_options(self.options)))
+                option_list.set_options(self._list_options(self.visible_options(self.catalog.labels)))
             else:
                 self.update_search()
         self._update_status_bar()
@@ -1337,9 +1270,9 @@ class MUSTApp(App[None]):
 
         if self.plugin is None:
             return
-        plugin, catalog, mib = self.plugin, self.pars_catalog, self.pars_info
+        plugin, catalog, mib = self.plugin, self.catalog.parameters, self.catalog.mib
         groups = await asyncio.to_thread(parameter_groups_from_plugin, plugin, catalog, mib)
-        if plugin is not self.plugin or catalog is not self.pars_catalog or mib is not self.pars_info:
+        if plugin is not self.plugin or catalog is not self.catalog.parameters or mib is not self.catalog.mib:
             return  # the plugin, catalog or MIB changed meanwhile: a newer run of this worker (if any) follows
         self._set_parameter_groups(groups)
 
@@ -1347,13 +1280,13 @@ class MUSTApp(App[None]):
     async def update_derived_parameters(self) -> None:
         """Ask the plugin for its derived parameters (on a thread), then add them to the parameter list."""
 
-        plugin, catalog, mib = self.plugin, self.pars_catalog, self.pars_info
+        plugin, catalog, mib = self.plugin, self.catalog.parameters, self.catalog.mib
         if plugin is None:
             return
         derived, problems = await asyncio.to_thread(derived_parameters_from_plugin, plugin, catalog, mib)
-        if plugin is not self.plugin or catalog is not self.pars_catalog or mib is not self.pars_info:
+        if plugin is not self.plugin or catalog is not self.catalog.parameters or mib is not self.catalog.mib:
             return  # changed meanwhile: a newer run of this worker (if any) follows
-        self.derived = derived
+        self.catalog.derived = derived
         self._build_options()
         self._update_group_select()  # a group's count includes its derived parameters
         if problems:
@@ -1364,10 +1297,9 @@ class MUSTApp(App[None]):
     def _set_parameter_groups(self, groups: dict[str, frozenset[str]]) -> None:
         """Use `groups` (name → MIB names): update the selector, and keep the selected group if it still exists."""
 
-        self.parameter_groups = groups
-        if self.group is not None and self.group not in groups:
-            self.notify(f"Parameter group '{self.group}' no longer exists: showing all parameters.", title="Groups")
-            self.group = None
+        gone = self.catalog.set_groups(groups)
+        if gone is not None:
+            self.notify(f"Parameter group '{gone}' no longer exists: showing all parameters.", title="Groups")
         self._update_group_select()
         self._apply_group_filter()
 
@@ -1387,23 +1319,20 @@ class MUSTApp(App[None]):
                 return
             if not select.is_mounted:
                 return
-        catalog_names = set(self.pars_catalog) | set(self.derived)
-        select.display = bool(self.parameter_groups)
-        options = [
-            (f"{name} ({len(members & catalog_names):,})", name) for name, members in self.parameter_groups.items()
-        ]
+        select.display = bool(self.catalog.groups)
+        options = [(f"{name} ({size:,})", name) for name, size in self.catalog.group_sizes()]
         select.set_options(options)
         if options:
             select.styles.width = group_select_width((label for label, _ in options), GROUP_SELECT_PROMPT)
-        if self.group is not None:
-            select.value = self.group
+        if self.catalog.group is not None:
+            select.value = self.catalog.group
 
     @on(Select.Changed, "#parameter-group")
     def select_parameter_group(self, event: Select.Changed) -> None:
         group = event.value if isinstance(event.value, str) else None
-        if group == self.group:
+        if group == self.catalog.group:
             return
-        self.group = group
+        self.catalog.group = group
         self._apply_group_filter()
 
     @staticmethod
@@ -1424,9 +1353,9 @@ class MUSTApp(App[None]):
         """The parameter list's entries for `items` (labels, or the "show all" hint): a marked parameter becomes an
         `Option` with the mark before its label and the label as id; the others stay plain labels (cheap)."""
 
-        if not self.marked:
+        if not self.catalog.marked:
             return items
-        marked, mapping = self.marked, self.pars_mapping
+        marked, mapping = self.catalog.marked, self.catalog.label_to_name
         return [
             Option(MARK_PREFIX + item, id=item) if isinstance(item, str) and mapping.get(item) in marked else item
             for item in items
@@ -1453,15 +1382,10 @@ class MUSTApp(App[None]):
             return
         option = option_list.get_option_at_index(index)
         label = self._option_label(option)
-        name = self.pars_mapping.get(label)
+        name = self.catalog.label_to_name.get(label)
         if option.id == SHOW_ALL_MATCHES_ID or name is None:
             return
-        if name in self.marked:
-            del self.marked[name]
-            prompt = label
-        else:
-            self.marked[name] = None
-            prompt = MARK_PREFIX + label
+        prompt = MARK_PREFIX + label if self.catalog.toggle_mark(name) else label
         option_list.replace_option_prompt_at_index(index, prompt)  # not set_options(): ~3 s for 70k entries
         if index + 1 < option_list.option_count:
             option_list.highlighted = index + 1
@@ -1473,7 +1397,7 @@ class MUSTApp(App[None]):
             if controls is None:
                 return
             option_list = controls[1]
-        option_list.border_title = f"{len(self.marked)} marked" if self.marked else None
+        option_list.border_title = f"{len(self.catalog.marked)} marked" if self.catalog.marked else None
 
     def mark_shown(self, mark: bool) -> None:
         """Mark (`a`) or unmark (`c`) every parameter in the list shown now; marks of other parameters stay."""
@@ -1486,37 +1410,32 @@ class MUSTApp(App[None]):
         for index in range(option_list.option_count):
             option = option_list.get_option_at_index(index)
             label = self._option_label(option)
-            name = self.pars_mapping.get(label)
-            if option.id == SHOW_ALL_MATCHES_ID or name is None or (name in self.marked) == mark:
+            name = self.catalog.label_to_name.get(label)
+            if option.id == SHOW_ALL_MATCHES_ID or name is None or not self.catalog.set_mark(name, mark):
                 continue
-            if mark:
-                self.marked[name] = None
-            else:
-                del self.marked[name]
             option_list.replace_option_prompt_at_index(index, MARK_PREFIX + label if mark else label)
             changed += 1
         self._update_marked_title(option_list)
         verb = "Marked" if mark else "Unmarked"
-        self.notify(f"{verb} {changed} parameter(s) in the list; {len(self.marked)} marked in all.", title="Marks")
+        self.notify(f"{verb} {changed} parameter(s) in the list; {len(self.catalog.marked)} marked in all.", title="Marks")
 
     def action_plot_marked(self) -> None:
         """Plot the marked parameters (in the order they were marked). The marks stay."""
 
         if not self._main_screen_active():
             return
-        if not self.marked:
+        if not self.catalog.marked:
             self.notify("No parameters are marked: Space in the parameter list marks one.", title="Plot")
             return
-        self.plot_parameters(list(self.marked))
+        self.plot_parameters(list(self.catalog.marked))
 
     def action_clear_marks(self) -> None:
         """Unmark every marked parameter, also those not in the list shown now."""
 
-        if not self.marked:
+        if not self.catalog.marked:
             self.notify("No parameters are marked.", title="Marks")
             return
-        count = len(self.marked)
-        self.marked = {}
+        count = self.catalog.clear_marks()
         self.notify(f"Cleared {count} mark(s).", title="Marks")
         controls = self._get_main_controls()
         if controls is None:
@@ -1555,11 +1474,7 @@ class MUSTApp(App[None]):
     def _option_search_fields(self, option_label: str) -> SearchFields:
         """Return label, MIB name, the label's bracketed description, and PCF description_2 for searching."""
 
-        mib_name = self.pars_mapping.get(option_label, "")
-        mib_info = self.pars_info.get(mib_name, {}) if isinstance(self.pars_info, dict) else {}
-        description = self.pars_descriptions.get(mib_name, "")
-        description_2 = str(mib_info.get("description_2", ""))
-        return option_label, mib_name, description, description_2
+        return self.catalog.search_fields_for(option_label)
 
     async def refresh_parameter_catalog(self, force_refresh: bool = False) -> None:
         if not self.must_ctx.authenticated:
@@ -1707,7 +1622,7 @@ class MUSTApp(App[None]):
         if self.plot_backend == "matplotlib":
             self.matplotlib_plotter.set_xlimits(time_range.start, time_range.end)
 
-        if self.plot_widget.covers(time_range):
+        if self.plot_model.covers(time_range):
             # Everything plotted was fetched completely for a range containing this one. A reload still running
             # for an earlier range would only replace the data and is no longer needed.
             self.workers.cancel_group(self, "reload")
@@ -1774,9 +1689,7 @@ class MUSTApp(App[None]):
 
         default_range = self.manual_ylimits
         if default_range is None:
-            values = [value for series in self.plot_widget.data for value in series]
-            if values:
-                default_range = (min(values), max(values))
+            default_range = self.plot_model.value_range()
 
         result = await self.push_screen_wait(YAxisRangeDialog(default_range))
         if result is None:
@@ -1814,7 +1727,7 @@ class MUSTApp(App[None]):
                 self.plot_widget.loading = False
 
     async def _reload_plotted_parameters(self) -> None:
-        names = list(dict.fromkeys(self.plot_widget.labels))  # unique, in plot order
+        names = self.plot_model.names()
         if not names:
             return
 
@@ -1827,233 +1740,53 @@ class MUSTApp(App[None]):
             lambda: self.notify(f"Reloading {len(names)} plotted parameter(s) for {period}…", title="Time range changed"),
         )
 
-        reloaded: dict[str, tuple[list[datetime.datetime], list[float], TimeRange, bool]] = {}
-        without_data: list[str] = []
-        truncated_names: list[str] = []
-        failed: list[str] = []
         with self._stoppable_fetch(f"Reloading {names[0]}…") as (stop, set_progress):
             try:
                 results = await self._fetch_many(names, time_range, stop, set_progress, "Reloading")
             finally:
                 notice.cancel()
             stopped = stop.is_set()
-        for name, result in results.items():
-            if result.error:
-                failed.append(name)
-            elif result.timestamps and result.values:
-                reloaded[name] = (result.timestamps, result.values, time_range, result.incomplete)
-                if result.incomplete:
-                    truncated_names.append(name)
-            elif not result.stopped:
-                without_data.append(name)
+        outcome = reload_outcome(names, results, time_range, period, stopped)
 
-        # Selecting a parameter or clearing the plot may have happened while fetching. Keep what was added
-        # meanwhile (it was fetched for the new range already) and drop what was cleared.
-        plot = self.plot_widget
-        current = [
-            (label, t, v, *fetched) for label, t, v, fetched in zip(plot.labels, plot.time, plot.data, plot.fetched_ranges)
-        ]
-        current_names = {label for label, *_ in current}
-        series = [(name, *reloaded[name]) for name in names if name in reloaded and name in current_names]
-        # Not reloaded because stopped before (or during, without any sample): its earlier series stays.
-        kept = {name for name in names if name not in reloaded and name not in without_data}
-        series += [entry for entry in current if entry[0] not in names or entry[0] in kept]
-
-        self.plot_widget.clear_plot()
+        # Selecting a parameter or clearing the plot may have happened while fetching: see merge_reload().
+        series = merge_reload(self.plot_model.series, names, outcome.reloaded, outcome.without_data)
         if series:
             # The range shown now, not necessarily the one fetched for: it may have been panned/zoomed meanwhile.
             self.plot_widget.set_xlimits(self.time_range.start, self.time_range.end)
             self._apply_ylimits(self.plot_widget)
-            for name, timestamps, values, fetched_range, was_truncated in series:
-                await self.plot_widget.update(
-                    name, timestamps, values, fetched_range, truncated=was_truncated, redraw=False
-                )
-            self.plot_widget.replot()
+            self.plot_model.series = series
+            self.plot_widget.refresh_detail()
+        else:
+            self.plot_widget.clear_plot()
         if self.plot_backend == "matplotlib":
             self.matplotlib_plotter.sync_from_plotter(self.plot_widget)
 
-        message = f"Reloaded {len(reloaded)} of {len(names)} parameter(s) for {period}."
-        if stopped:
-            message = f"Stopped: {message}"
-            if kept - set(failed):
-                message += f" Not reloaded (the earlier data is still shown): {', '.join(sorted(kept - set(failed)))}."
-        if failed:
-            message += f" Failed (the earlier data is still shown, see the log): {', '.join(failed)}."
-        if without_data:
-            message += f" No data in this range for: {', '.join(without_data)} (removed from the plot)."
-        if truncated_names:
-            message += f" Only partial data for: {', '.join(truncated_names)}."
-        self.notify(
-            message,
-            title="Time range changed",
-            severity="warning" if (stopped or without_data or truncated_names or failed) else "information",
-        )
+        self.notify(outcome.summary.message, title="Time range changed", severity=outcome.summary.severity)
 
-    async def _fetch_many(
-        self,
-        names: list[str],
-        time_range: TimeRange,
-        stop: asyncio.Event,
-        set_progress: Callable[[str], None],
-        verb: str,
-    ) -> dict[str, FetchResult]:
-        """Fetch several parameters at the same time (MUST requests limited by `_fetch_slots`), all for `time_range`.
 
-        A parameter whose fetch raises gets a `FetchResult` with `error` set; the others go on. Cancelling the
-        caller cancels every fetch. Progress is one line for all, e.g. "Loading 4 parameters: 1/4 done · A: 5,000
-        samples · B…" (`verb` is "Loading" or "Reloading"). The results are in `names` order, whatever order the
-        fetches finished in.
-        """
+    # --- fetching (`self.fetcher`): progress above the plot, Escape stops it ------------------------------------
 
-        details: dict[str, str] = {}  # name → progress detail, for the fetches that got a page (or input) so far
-        done = 0
+    async def _fetch_many(self, names, time_range, stop, set_progress, verb) -> dict[str, FetchResult]:
+        """See `Fetcher.fetch_many()`."""
+        return await self.fetcher.fetch_many(names, time_range, stop, set_progress, verb)
 
-        def render() -> None:
-            if len(names) == 1:
-                detail = details.get(names[0])
-                set_progress(f"{verb} {names[0]}: {detail}" if detail else f"{verb} {names[0]}…")
-                return
-            running = " · ".join(f"{name}: {detail}" for name, detail in details.items())
-            summary = f"{verb} {len(names)} parameters: {done}/{len(names)} done"
-            set_progress(f"{summary} · {running}" if running else summary)
+    async def _fetch_parameter_data(self, par_name, time_range, stop=None, on_progress=None) -> FetchResult:
+        """See `Fetcher.fetch_parameter_data()`."""
+        return await self.fetcher.fetch_parameter_data(par_name, time_range, stop, on_progress)
 
-        async def fetch_one(name: str) -> FetchResult:
-            nonlocal done
-
-            def on_progress(detail: str) -> None:
-                details[name] = detail
-                render()
-
-            try:
-                return await self._fetch_parameter_data(name, time_range, stop, on_progress)
-            except Exception as exc:  # one parameter failing doesn't stop the others
-                log.error(f"Fetching {name} failed: {exc!r}")
-                return FetchResult(error=f"Fetching {name} failed: {exc}")
-            finally:
-                details.pop(name, None)
-                done += 1
-                render()
-
-        render()
-        results = await asyncio.gather(*(fetch_one(name) for name in names))
-        return dict(zip(names, results))
-
-    async def _fetch_parameter_data(
-        self,
-        par_name: str,
-        time_range: TimeRange,
-        stop: asyncio.Event | None = None,
-        on_progress: Callable[[str], None] | None = None,
-    ) -> FetchResult:
-        """Fetch a parameter's data for a time range: from MUST, or for a derived one, its inputs, then compute it.
-
-        `on_progress` gets a short text after each page, e.g. "15,000 samples" or "input 2/3 ABC: 5,000 samples".
-        """
-
-        parameter = self.derived.get(par_name)
-        if parameter is None:
-            return await self._fetch_must_data(
-                par_name, time_range, stop, (lambda count: on_progress(f"{count:,} samples")) if on_progress else None
-            )
-
-        def input_progress(name: str, index: int) -> Callable[[int], None] | None:
-            if on_progress is None:
-                return None
-            prefix = f"input {index}/{len(parameter.inputs)} {name}"
-            on_progress(f"{prefix}…")
-            return lambda count: on_progress(f"{prefix}: {count:,} samples")
-
-        return await fetch_derived(
-            parameter,
-            lambda name, index: self._fetch_must_data(name, time_range, stop, input_progress(name, index)),
-            stop,
-        )
-
-    async def _fetch_must_data(
-        self,
-        par_name: str,
-        time_range: TimeRange,
-        stop: asyncio.Event | None = None,
-        on_page: Callable[[int], None] | None = None,
-    ) -> FetchResult:
-        """Fetch the data of one parameter for a time range, page by page (empty when there is no data or response).
-
-        Setting `stop` ends the fetch at once, also in the middle of a page request, keeping the pages fetched until
-        then (`stopped`). `on_page` gets the number of samples so far after each page.
-        """
-
-        result = FetchResult()
-        truncated: list[bool] = []
-
-        # paginated=True: avoids one huge request for a parameter with many samples, and matches how MUST link's
-        # REST API is documented -- the plain (non-paginated) endpoint has no limit/cursor of its own.
-        async def collect() -> None:
-            async with self._fetch_slots:  # at most MAX_PARALLEL_FETCHES parameters from MUST at once
-                async for data in get_parameter_data(
-                    self.must_ctx,
-                    self.DATA_PROVIDER,
-                    par_name,
-                    format_datetime(time_range.start),
-                    format_datetime(time_range.end),
-                    paginated=True,
-                    truncated=truncated,
-                ):
-                    result.responded = True
-                    page_timestamps, page_values = get_raw_data_with_timestamp(data)
-                    result.timestamps += page_timestamps
-                    result.values += page_values
-                    if on_page is not None:
-                        on_page(len(result.timestamps))
-
-        collecting = asyncio.ensure_future(collect())
-        stopping = asyncio.ensure_future(stop.wait()) if stop is not None else None
-        try:
-            await asyncio.wait({collecting} | ({stopping} if stopping else set()), return_when=asyncio.FIRST_COMPLETED)
-        finally:  # also when this worker is cancelled (e.g. another parameter was picked)
-            if stopping is not None:
-                stopping.cancel()
-            if not collecting.done():
-                collecting.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await collecting
-                result.stopped = True
-        if not collecting.cancelled():
-            collecting.result()  # raise what the fetch raised
-        # A page is added in one go (no await in between), so a stop never leaves half a page.
-        result.truncated = bool(truncated)
-        return result
-
-    # --- stopping a fetch (Escape) --------------------------------------------------------------------------------
-
-    @contextlib.contextmanager
     def _stoppable_fetch(self, progress: str):
-        """While fetching: Escape can stop it, and the plot's bottom border shows `progress` (see `_set_progress`).
-
-        Yields the `asyncio.Event` that Escape sets, and a function to update the progress text.
-        """
-
-        stop = asyncio.Event()
-        self._fetch_stops[stop] = progress
-        self._render_fetch_progress()
-
-        def set_progress(text: str) -> None:
-            if stop in self._fetch_stops:
-                self._fetch_stops[stop] = text
-                self._render_fetch_progress()
-
-        self.refresh_bindings()
-        try:
-            yield stop, set_progress
-        finally:
-            self._fetch_stops.pop(stop, None)
-            self._render_fetch_progress()
-            self.refresh_bindings()
+        """See `Fetcher.stoppable()`: Escape stops it, and `#fetch-progress` shows its progress."""
+        return self.fetcher.stoppable(progress)
 
     def fetch_progress_text(self) -> str:
-        """What the running fetches are doing, e.g. `"Loading ABC: 15,000 samples – Esc: stop"`; "" when idle."""
+        """What the running fetches are doing (see `Fetcher.progress_text()`); "" when idle."""
+        return self.fetcher.progress_text()
 
-        texts = [text for event, text in self._fetch_stops.items() if not event.is_set()]
-        return f"{' · '.join(texts)} – Esc: stop" if texts else ""
+    @property
+    def _fetch_stops(self) -> dict[asyncio.Event, str]:
+        """The running stoppable fetches (`fetcher.stops`)."""
+        return self.fetcher.stops
+
 
     def _render_fetch_progress(self) -> None:
         try:
@@ -2066,15 +1799,13 @@ class MUSTApp(App[None]):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "stop_fetch":
-            return bool(self._fetch_stops)  # otherwise Escape isn't ours: it goes on to the focused widget
+            return self.fetcher.busy  # otherwise Escape isn't ours: it goes on to the focused widget
         return True
 
     def action_stop_fetch(self) -> None:
         """Stop the running fetches; what they fetched until then is plotted, marked incomplete."""
 
-        for stop in self._fetch_stops:
-            stop.set()
-        self._render_fetch_progress()
+        self.fetcher.stop_all()
 
     @on(Button.Pressed, "#bt-plot-clear")
     def clear_plot(self, event) -> None:
@@ -2111,7 +1842,7 @@ class MUSTApp(App[None]):
         if option_list.loading:  # the search hasn't finished: _current_matches is still the previous result
             self.notify("The search is still running: try again once the list is updated.", title="Plot")
             return
-        mapping = self.pars_mapping
+        mapping = self.catalog.label_to_name
         names = list(dict.fromkeys(mapping[label] for label in self._current_matches if label in mapping))
         if not names:
             self.notify("No parameters in the list to plot.", title="Plot", severity="warning")
@@ -2139,7 +1870,7 @@ class MUSTApp(App[None]):
         sums up what was plotted, what had no data, and what is incomplete.
         """
 
-        plotted = set(self.plot_widget.labels)
+        plotted = set(self.plot_model.names())
         new = [name for name in names if name not in plotted]
         already = len(names) - len(new)
         if not new:
@@ -2182,20 +1913,7 @@ class MUSTApp(App[None]):
         finally:
             self.plot_widget.loading = False
 
-        with_data = [name for name in new if results[name].timestamps and results[name].values]
-        failed = [name for name in new if results[name].error]
-        no_response = [
-            name for name in new
-            if name not in with_data and not results[name].error and not results[name].responded
-            and not results[name].stopped
-        ]
-        without_data = [
-            name for name in new
-            if name not in with_data and not results[name].error and results[name].responded
-            and not results[name].stopped
-        ]
-        not_fetched = [name for name in new if name not in with_data and results[name].stopped]
-        incomplete = [name for name in with_data if results[name].incomplete]
+        with_data, summary = plot_summary(new, results, already, stopped)
 
         if with_data:
             self.plot_widget.set_xlimits(self.time_range.start, self.time_range.end)
@@ -2209,23 +1927,7 @@ class MUSTApp(App[None]):
             if self.plot_backend == "matplotlib":
                 self.matplotlib_plotter.sync_from_plotter(self.plot_widget)
 
-        message = f"Plotted {len(with_data)} of {len(new)} parameter(s)."
-        if stopped:
-            message = f"Stopped: {message}"
-            if not_fetched:
-                message += f" Not loaded: {', '.join(not_fetched)}."
-        if already:
-            message += f" {already} already plotted."
-        if failed:
-            message += f" Failed (see the log): {', '.join(failed)}."
-        if no_response:
-            message += f" No response from MUST for: {', '.join(no_response)}."
-        if without_data:
-            message += f" No data in this range for: {', '.join(without_data)}."
-        if incomplete:
-            message += f" Only partial data for: {', '.join(incomplete)}."
-        problems = stopped or failed or no_response or without_data or incomplete
-        self.notify(message, title="Plot", severity="warning" if problems else "information")
+        self.notify(summary.message, title="Plot", severity=summary.severity)
 
     @on(ParameterSelected)
     def on_par_selected(self, message: ParameterSelected) -> None:
@@ -2370,9 +2072,9 @@ class MUSTApp(App[None]):
             return False
         self.profile = profile
         self.plugin, self._plugin_error = plugin, None
-        self.group = None
-        self.parameter_groups = {}
-        old_derived, self.derived = set(self.derived), {}
+        self.catalog.group = None
+        self.catalog.groups = {}
+        old_derived, self.catalog.derived = set(self.catalog.derived), {}
         if old_derived:
             # Not MUST's: a reload would ask MUST for them. A fetch running for one is stopped with the rest.
             self.workers.cancel_group(self, "plot")
@@ -2383,7 +2085,7 @@ class MUSTApp(App[None]):
                 self.notify(f"Removed from the plot (derived by the previous plugin): {', '.join(removed)}.",
                             title="Plugin")
         self._update_group_select()
-        self._apply_parameter_catalog(self.pars_catalog)  # descriptions, groups, derived, status bar
+        self._apply_parameter_catalog(self.catalog.parameters)  # descriptions, groups, derived, status bar
         warnings = self._apply_plugin_commands()
         active = f"Plugin {plugin.name} is" if plugin is not None else "No plugin is"
         self.notify(f"{active} active until must-tui stops.", title="Plugin")
@@ -2395,17 +2097,15 @@ class MUSTApp(App[None]):
         """Remove the plotted series of `names` (keeping the others as they are); returns the names removed."""
 
         plot = self.plot_widget
-        series = list(zip(plot.labels, plot.time, plot.data, plot.fetched_ranges))
-        keep = [entry for entry in series if entry[0] not in names]
-        removed = list(dict.fromkeys(label for label, *_ in series if label in names))
+        removed = self.plot_model.remove(names)
         if not removed:
             return []
-        plot.clear_plot()
-        if keep:
+        if self.plot_model.series:
             plot.set_xlimits(self.time_range.start, self.time_range.end)
             self._apply_ylimits(plot)
-            for label, timestamps, values, (fetched_range, truncated) in keep:
-                await plot.update(label, timestamps, values, fetched_range, truncated=truncated)
+            plot.refresh_detail()
+        else:
+            plot.clear_plot()
         if self.plot_backend == "matplotlib":
             self.matplotlib_plotter.sync_from_plotter(plot)
         return removed
@@ -2526,11 +2226,11 @@ class MUSTApp(App[None]):
         """Select parameter group `name` (`None`: all parameters) in the selector and the list."""
 
         self._require_main_screen()
-        if name is not None and name not in self.parameter_groups:
+        if name is not None and name not in self.catalog.groups:
             raise ValueError(f"There is no parameter group '{name}'.")
-        if name == self.group:
+        if name == self.catalog.group:
             return
-        self.group = name
+        self.catalog.group = name
         self._update_group_select()  # sets the selector's value (or clears it)
         self._apply_group_filter()
 
@@ -2603,14 +2303,14 @@ class MUSTApp(App[None]):
 
         log.debug(f"{event.option=}")
         par_name = self._option_label(event.option)
-        mib_name = self.pars_mapping.get(par_name)
+        mib_name = self.catalog.label_to_name.get(par_name)
         log.debug(f"{par_name=}, {mib_name=}")
         try:
             parameter_info = self.screen.query_one(ParameterInfo)
         except NoMatches:
             return
 
-        if mib_name and (mib_name in self.pars_info or mib_name in self.derived):
+        if mib_name and (mib_name in self.catalog.mib or mib_name in self.catalog.derived):
             await parameter_info.update_info(mib_name, self._parameter_info(mib_name))
         else:
             fallback_name = mib_name if isinstance(mib_name, str) and mib_name else str(par_name)
@@ -2623,7 +2323,7 @@ class MUSTApp(App[None]):
 
         log.debug(f"{event.option=}")
         par_name = self._option_label(event.option)
-        mib_name = self.pars_mapping.get(par_name)
+        mib_name = self.catalog.label_to_name.get(par_name)
         log.debug(f"{par_name=}, {mib_name=}")
         if mib_name:
             self.selected_parameter = mib_name
@@ -2638,8 +2338,8 @@ class MUSTApp(App[None]):
         """
 
         try:
-            if mib_name in self.derived:
-                metadata = [derived_parameter_metadata(self.derived[mib_name])]
+            if mib_name in self.catalog.derived:
+                metadata = [derived_parameter_metadata(self.catalog.derived[mib_name])]
             else:
                 metadata = await get_parameter_metadata(self.must_ctx, mib_name)
             try:
@@ -2651,17 +2351,10 @@ class MUSTApp(App[None]):
             log.error(f"Loading metadata for parameter {mib_name} failed: {exc!r}")
         self.post_message(ParameterSelected(mib_name))
 
-    def _legend_description(self, name: str) -> str:
-        """The MIB description (PCF_DESCR) of a plotted parameter, for the Matplotlib legend; "" when unknown."""
-
-        return str(self._parameter_info(name).get("description", "") or "")
-
     def _parameter_info(self, name: str) -> dict:
         """The fields for the parameter info panel: the PCF's, or a derived parameter's own."""
 
-        if name in self.derived:
-            return derived_parameter_info(self.derived[name])
-        return self.pars_info.get(name, {})
+        return self.catalog.parameter_info(name)
 
     def _search_mode(self) -> str:
         return "jump" if self.jump else "fuzzy" if self.fuzz else "regex"
@@ -2682,8 +2375,8 @@ class MUSTApp(App[None]):
         if search_input.value == "":
             option_list.loading = False
             if not self.jump:
-                self._current_matches = self.options
-                option_list.set_options(self._list_options(self.visible_options(self.options)))
+                self._current_matches = self.catalog.labels
+                option_list.set_options(self._list_options(self.visible_options(self.catalog.labels)))
             return
 
         option_list.loading = True
@@ -2717,9 +2410,9 @@ class MUSTApp(App[None]):
                     controls[1].loading = False
 
     async def _search_options(self, search: str, mode: str) -> None:
-        options = self.options
+        options = self.catalog.labels
         try:
-            indices = await asyncio.to_thread(match_options, search, self.search_fields, mode)
+            indices = await asyncio.to_thread(match_options, search, self.catalog.search_fields, mode)
         except re.error as exc:
             log.error(f"Invalid regex pattern: {exc}")
             return
@@ -2728,7 +2421,7 @@ class MUSTApp(App[None]):
         if controls is None:
             return
         search_input, option_list = controls
-        if search_input.value != search or self._search_mode() != mode or self.options is not options:
+        if search_input.value != search or self._search_mode() != mode or self.catalog.labels is not options:
             return
 
         if mode == "jump":
@@ -2747,10 +2440,10 @@ class MUSTApp(App[None]):
         if not (
             start is not None
             and 0 <= idx - start < option_list.option_count
-            and self._option_label(option_list.get_option_at_index(idx - start)) == self.options[idx]
+            and self._option_label(option_list.get_option_at_index(idx - start)) == self.catalog.labels[idx]
         ):
-            start = max(0, min(idx - MAX_VISIBLE_OPTIONS // 2, len(self.options) - MAX_VISIBLE_OPTIONS))
-            option_list.set_options(self._list_options(self.options[start : start + MAX_VISIBLE_OPTIONS]))
+            start = max(0, min(idx - MAX_VISIBLE_OPTIONS // 2, len(self.catalog.labels) - MAX_VISIBLE_OPTIONS))
+            option_list.set_options(self._list_options(self.catalog.labels[start : start + MAX_VISIBLE_OPTIONS]))
             self._jump_window_start = start
         option_list.highlighted = idx - start
 

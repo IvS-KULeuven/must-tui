@@ -15,7 +15,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Callable
 
-from must_tui.time_range_input import TimeRange
+from must_tui.datetimes import TimeRange
 
 
 class CommandContext:
@@ -44,22 +44,22 @@ class CommandContext:
     @property
     def catalog(self) -> dict[str, dict]:
         """The parameters MUST knows: MIB name → MUST metadata. Don't change it."""
-        return self._app.pars_catalog
+        return self._app.catalog.parameters
 
     @property
     def mib(self) -> dict[str, dict]:
         """The loaded PCF: MIB name → PCF fields (see `must_tui.mib.read_pcf`). Don't change it."""
-        return self._app.pars_info
+        return self._app.catalog.mib
 
     @property
     def groups(self) -> dict[str, frozenset[str]]:
         """The plugin's parameter groups (name → MIB names), in their order; empty without groups."""
-        return dict(self._app.parameter_groups)
+        return dict(self._app.catalog.groups)
 
     @property
     def group(self) -> str | None:
         """The selected parameter group, or `None` for all parameters."""
-        return self._app.group
+        return self._app.catalog.group
 
     @property
     def selected_parameter(self) -> str | None:

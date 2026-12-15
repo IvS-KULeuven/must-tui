@@ -79,3 +79,28 @@ def _no_leftover_log_file_handler():
         if handler.get_name() == HANDLER_NAME:
             root.removeHandler(handler)
             handler.close()
+
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+"""Hosts the tests may send HTTP requests to: their own local test servers (e.g. `tests/test_mib_source.py`)."""
+
+
+@pytest.fixture(autouse=True)
+def _no_requests_to_real_hosts(monkeypatch):
+    """Fail at once on an HTTP request to anything but a local test server.
+
+    A test that misses a monkeypatch (e.g. `get_parameter_data` patched in a module that no longer calls it, after
+    code moved) would otherwise send a real request -- to MUST, or to the fake `http://x` base URL, where it hangs.
+    """
+
+    import aiohttp
+
+    real_request = aiohttp.ClientSession._request
+
+    async def guarded_request(self, method, str_or_url, *args, **kwargs):
+        url = self._build_url(str_or_url)
+        if url.host not in LOCAL_HOSTS:
+            raise RuntimeError(f"A test sent a real HTTP request: {method} {url} (monkeypatch the MUST call)")
+        return await real_request(self, method, str_or_url, *args, **kwargs)
+
+    monkeypatch.setattr(aiohttp.ClientSession, "_request", guarded_request)

@@ -27,8 +27,6 @@ from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, 
 from textual.widgets.option_list import Option
 from textual.worker import WorkerCancelled, WorkerFailed
 from textual_plotext import PlotextPlot as PlotWidget
-# rapidfuzz is not a direct dependency: it is the scoring engine that `thefuzz` (a dependency) is built on.
-from rapidfuzz import fuzz as rf_fuzz, process
 # plotext is not a direct dependency: it is the plotting engine textual-plotext (a dependency) wraps. Used
 # directly for colorize(): textual_plotext.Plot.colorize() forwards to it with the wrong keyword and always
 # raises TypeError.
@@ -46,7 +44,7 @@ from must_tui.dialogs import (
 )
 from must_tui.matplotlib_bridge import MatplotlibPlotter, can_open_matplotlib_window
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async, mib_info_markdown
-from must_tui.parameter_cache import get_parameter_cache_updated_at
+from must_tui.parameter_cache import format_cache_age, get_parameter_cache_updated_at  # noqa: F401 -- also from here
 from must_tui.plugin_context import CommandContext
 from must_tui.series import (
     DerivedParameter,
@@ -67,7 +65,17 @@ from must_tui.plugins import (
 )
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
-from must_tui.time_range_input import TimeRange, TimeRangeInput, format_datetime, parse_datetime, utc_timestamp
+from must_tui.datetimes import TimeRange, format_datetime, utc_timestamp
+from must_tui.time_range_input import TimeRangeInput
+from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, parameter_data_range  # noqa: F401 -- also from here
+from must_tui.plotting import MAX_PLOT_POINTS, downsample_min_max  # noqa: F401 -- also imported from here
+from must_tui.search import (  # noqa: F401 -- also imported from here by tests and older code
+    FUZZY_MIN_SCORE,
+    MAX_FUZZY_MATCHES,
+    SEARCH_CHUNK_SIZE,
+    SearchFields,
+    match_options,
+)
 from must_tui.time_ranges import (
     add_recent_time_range,
     data_range_presets,
@@ -98,19 +106,11 @@ PARAMETER_INFO_FIELDS = """
 """.split()
 """The names of the fields in the pcf.dat file of the MIB. Used to display parameter info."""
 
-PARAMETER_METADATA_FIELDS = """
-    description data-type first-sample last-sample subsystem id unit parameter-type name provider
-""".split()
-"""The names of the fields in the parameter metadata obtained from the MUST server."""
-
 PLOTTED_SAMPLES_FIELD = "plotted-samples"
 """Row key for the (locally computed, not server-provided) sample count shown in `ParameterMetadata`."""
 
 
 VERBOSE_DEBUG = bool_env("VERBOSE_DEBUG", False)
-
-MAX_PLOT_POINTS = 1000
-"""Maximum number of points per series drawn in the terminal plot. Rendering cost grows with the number of points."""
 
 MAX_VISIBLE_OPTIONS = 500
 """Maximum number of parameters shown in the option list. Refilling the list with all ~70k parameters takes seconds."""
@@ -120,25 +120,6 @@ SHOW_ALL_MATCHES_ID = "__show_all_matches__"
 
 PARAMETER_CACHE_MAX_AGE = datetime.timedelta(days=1)
 """The parameter catalog is re-downloaded at startup only when the cache is older than this. Press 'r' to force it."""
-
-
-def format_cache_age(updated_at: datetime.datetime | None) -> str:
-    """Return a short, human-readable age for a (timezone-aware) cache timestamp, for the status bar."""
-
-    if updated_at is None:
-        return "never"
-
-    seconds = (datetime.datetime.now(datetime.timezone.utc) - updated_at).total_seconds()
-    if seconds < 60:
-        return "just now"
-    minutes = int(seconds // 60)
-    if minutes < 60:
-        return f"{minutes}m ago"
-    hours = int(minutes // 60)
-    if hours < 24:
-        return f"{hours}h ago"
-    days = int(hours // 24)
-    return f"{days}d ago"
 
 
 HELP_KEYBINDINGS_PLACEHOLDER = "<!-- KEYBINDINGS -->"
@@ -217,127 +198,12 @@ def load_help_markdown(plugin_name: str | None = None, plugin_commands: list[Plu
 SEARCH_DEBOUNCE = 0.15
 """Seconds to wait after the last keystroke before searching, so typing a word searches once instead of per key."""
 
-MAX_FUZZY_MATCHES = 100
-FUZZY_MIN_SCORE = 50
-
-SEARCH_CHUNK_SIZE = 4096
-"""Number of options scored per rapidfuzz call; each call blocks the UI thread until it returns (a few ms)."""
-
-SearchFields = tuple[str, str, str, str]
-"""The option label, MIB name, the label's bracketed description, and PCF description_2 of one parameter.
-
-The bracketed description is also a substring of the label (`"{mib_name} [{description}]"`), but as its own,
-separately-anchorable field: an anchored regex like `^NC01_FRAME` can otherwise never match it, since `^` on
-the label only ever matches at the mib_name's position (position 0), not at the bracket's.
-"""
-
-
-def match_options(search: str, fields: list[SearchFields], mode: str) -> list[int]:
-    """Return the indices into `fields` that match `search`.
-
-    Modes:
-
-    - "regex": all options where the case-insensitive regex matches one of the fields, in list order.
-      Raises re.error for an invalid pattern.
-    - "fuzzy": at most MAX_FUZZY_MATCHES options scoring above FUZZY_MIN_SCORE, best first.
-    - "jump": the single best-scoring option (the first one when scores tie), or nothing for an empty list.
-
-    The fuzzy score of an option is the highest `partial_ratio` over its fields, rounded like `thefuzz` does.
-    This is a pure function, so it can run on a worker thread.
-    """
-
-    if mode == "regex":
-        pattern = re.compile(search, re.IGNORECASE).search
-        return [
-            idx
-            for idx, (label, name, description, description_2) in enumerate(fields)
-            if pattern(label) or pattern(name) or pattern(description) or pattern(description_2)
-        ]
-
-    # rapidfuzz scores many strings in one C call; `thefuzz.fuzz.partial_ratio` is the same scorer, one pair at a time.
-    # A C call holds the GIL until it returns, so the options are scored in chunks to let the UI thread run in between.
-    # Options that score too low to be selected are skipped: below FUZZY_MIN_SCORE in fuzzy mode, and below the best
-    # score so far in jump mode, where the first option with the best score wins.
-    best: dict[int, int] = {}
-    jump_idx, jump_score = None, -1
-    for offset in range(0, len(fields), SEARCH_CHUNK_SIZE):
-        cutoff = FUZZY_MIN_SCORE if mode == "fuzzy" else max(jump_score - 0.5, 0)
-        chunk_best: dict[int, int] = {}
-        for column in zip(*fields[offset : offset + SEARCH_CHUNK_SIZE]):
-            for _, score, idx in process.extract(
-                search, column, scorer=rf_fuzz.partial_ratio, processor=None, limit=None, score_cutoff=cutoff
-            ):
-                chunk_best[offset + idx] = max(chunk_best.get(offset + idx, 0), int(round(score)))
-        if mode == "jump":
-            for idx in sorted(chunk_best):
-                if chunk_best[idx] > jump_score:
-                    jump_idx, jump_score = idx, chunk_best[idx]
-        else:
-            best.update(chunk_best)
-
-    if mode == "jump":
-        return [] if jump_idx is None else [jump_idx]
-
-    scored = sorted((idx for idx, score in best.items() if score > FUZZY_MIN_SCORE), key=lambda idx: (-best[idx], idx))
-    return scored[:MAX_FUZZY_MATCHES]
-
-
 class ParameterSelected(Message):
     """Message sent when a parameter is selected from the option list."""
 
     def __init__(self, parameter_name: str) -> None:
         super().__init__()
         self.parameter_name = parameter_name
-
-
-def parameter_data_range(metadata: dict) -> TimeRange:
-    """The `TimeRange` spanning a parameter's `first-sample`/`last-sample`, as reported by MUST's metadata.
-
-    Raises:
-        ValueError: with a message that can be shown to the user, when the metadata has no (valid) sample range.
-    """
-
-    if metadata.get("data-type") == "derived":
-        raise ValueError("A derived parameter has no data range on MUST.")
-    first_sample, last_sample = metadata.get("first-sample"), metadata.get("last-sample")
-    if not isinstance(first_sample, str) or not isinstance(last_sample, str):
-        raise ValueError("Select a parameter with data on MUST first.")
-
-    new_range = TimeRange(parse_datetime(first_sample), parse_datetime(last_sample))
-    if not new_range.is_valid():
-        raise ValueError(
-            f"The parameter's first sample ({first_sample}) is not before its last sample ({last_sample})."
-        )
-    return new_range
-
-
-def downsample_min_max(
-    timestamps: list[datetime.datetime], values: list[float], max_points: int = MAX_PLOT_POINTS
-) -> tuple[list[datetime.datetime], list[float]]:
-    """Reduce a series to at most `max_points` points, keeping the minimum and maximum of each bucket.
-
-    Unlike taking every n-th sample, this keeps spikes and dips visible in the plot.
-    """
-
-    count = len(values)
-    if count <= max_points:
-        return timestamps, values
-
-    buckets = max_points // 2
-    out_time: list[datetime.datetime] = []
-    out_values: list[float] = []
-    for bucket in range(buckets):
-        lo = bucket * count // buckets
-        hi = (bucket + 1) * count // buckets
-        if lo >= hi:
-            continue
-        i_min = min(range(lo, hi), key=values.__getitem__)
-        i_max = max(range(lo, hi), key=values.__getitem__)
-        for idx in sorted({i_min, i_max}):
-            out_time.append(timestamps[idx])
-            out_values.append(values[idx])
-
-    return out_time, out_values
 
 
 class ParameterMetadata(Static):

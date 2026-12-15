@@ -139,3 +139,22 @@ def reset_parameter_cache_db(
             connection.execute("delete from parameters")
         else:
             connection.execute("delete from parameters where provider = ?", (data_provider,))
+
+
+def format_cache_age(updated_at: datetime | None) -> str:
+    """Return a short, human-readable age for a (timezone-aware) cache timestamp, for the status bar."""
+
+    if updated_at is None:
+        return "never"
+
+    seconds = (datetime.now(timezone.utc) - updated_at).total_seconds()
+    if seconds < 60:
+        return "just now"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes}m ago"
+    hours = int(minutes // 60)
+    if hours < 24:
+        return f"{hours}h ago"
+    days = int(hours // 24)
+    return f"{days}d ago"

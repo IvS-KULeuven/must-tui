@@ -15,7 +15,7 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 from rich.text import Text
 
 from must_tui.plugins import PluginInfo
-from must_tui.time_range_input import TimeRange, format_datetime
+from must_tui.datetimes import TimeRange, format_datetime
 
 
 class ErrorDialog(ModalScreen[bool]):

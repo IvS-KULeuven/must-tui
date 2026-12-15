@@ -15,7 +15,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Callable
 
-from must_tui.time_range_input import TimeRange
+from must_tui.datetimes import TimeRange
 
 
 class CommandContext:

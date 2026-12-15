@@ -8,6 +8,8 @@ from pathlib import Path
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from must_tui.plotting import legend_label, plot_title  # noqa: F401 -- also imported from here
+
 
 def can_open_matplotlib_window() -> bool:
     """Return True when a graphical plotting window is likely available."""
@@ -16,24 +18,6 @@ def can_open_matplotlib_window() -> bool:
         return True
 
     return any(os.environ.get(variable) for variable in ("DISPLAY", "WAYLAND_DISPLAY", "MIR_SOCKET"))
-
-
-def plot_title(labels: list[str]) -> str:
-    """The plot title for the given plotted parameter labels (in plot order, possibly with repeats)."""
-
-    unique = list(dict.fromkeys(labels))
-    if not unique:
-        return "Parameter Data Plot"
-    if len(unique) == 1:
-        return f"Parameter: {unique[0]}"
-    return "Parameters: " + ", ".join(unique)
-
-
-def legend_label(name: str, description: str) -> str:
-    """A series' legend entry: `"NAME – description"`, or just the name without a (distinct) description."""
-
-    description = description.strip()
-    return f"{name} – {description}" if description and description != name else name
 
 
 class MatplotlibPlotter:

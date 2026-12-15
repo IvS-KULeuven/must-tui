@@ -42,6 +42,22 @@ The API reference below is generated from source files in src/must_tui.
 
 ::: must_tui.generic_plugin
 
+## must_tui.datetimes
+
+::: must_tui.datetimes
+
+## must_tui.search
+
+::: must_tui.search
+
+## must_tui.plotting
+
+::: must_tui.plotting
+
+## must_tui.parameter_metadata
+
+::: must_tui.parameter_metadata
+
 ## must_tui.config_init
 
 ::: must_tui.config_init

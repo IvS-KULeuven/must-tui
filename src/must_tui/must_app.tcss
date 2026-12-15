@@ -139,7 +139,8 @@ TimeRangePlotter:focus {
 }
 
 #parameter-group {
-    /* Shown only when the mission's plugin provides parameter groups. */
+    /* Shown only when the mission's plugin provides parameter groups. The app sets the width to fit the widest
+       group name (at most 50 columns, see `group_select_width()`). */
     width: 36;
 }
 

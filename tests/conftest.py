@@ -62,3 +62,20 @@ def _fresh_plugin_state(monkeypatch):
 
     monkeypatch.setattr(plugins, "_ACTIVE", {})
     monkeypatch.setattr(mib_source, "_FETCHERS", dict(mib_source._FETCHERS))
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_log_file_handler():
+    """`__main__.main()` adds a log file handler to the (global) root logger: remove it after the test, else later
+    tests log to a file in a deleted temporary directory."""
+
+    import logging
+
+    from must_tui.log_file import HANDLER_NAME
+
+    yield
+    root = logging.getLogger()
+    for handler in root.handlers[:]:
+        if handler.get_name() == HANDLER_NAME:
+            root.removeHandler(handler)
+            handler.close()

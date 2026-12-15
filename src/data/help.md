@@ -47,6 +47,11 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
 The line above the footer shows the data provider, connection state, the number of parameters
 currently loaded, and how long ago the parameter cache was last refreshed.
 
+## Log File
+
+Warnings and errors, also those of a plugin, can't be shown in the terminal while must-tui runs.
+They are kept in `~/.cache/must-tui/must-tui.log` (`$XDG_CACHE_HOME/must-tui/must-tui.log`).
+
 ## Keyboard Shortcuts
 
 <!-- KEYBINDINGS -->

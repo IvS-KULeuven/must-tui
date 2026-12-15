@@ -985,3 +985,44 @@ def test_switching_the_plugin_removes_its_derived_parameters(monkeypatch, instal
         assert fetches[-1][0] == "XYZ00001"
 
     _run_app_with_groups(monkeypatch, profile("derived"), check)
+
+
+def test_group_select_width_fits_the_widest_label_up_to_the_maximum():
+    import must_tui.must_app as must_app
+
+    chrome = must_app.GROUP_SELECT_CHROME
+    assert must_app.group_select_width(["Ones (1)"], "All parameters") == len("All parameters") + chrome
+    assert must_app.group_select_width(["N-FEE electronics T all N-CAMs (168)"]) == 36 + chrome
+    assert must_app.group_select_width(["x" * 80]) == must_app.GROUP_SELECT_MAX_WIDTH
+
+
+LONG_GROUPS_PLUGIN = """
+    class Plugin:
+        def parameter_groups(self, catalog, mib):
+            groups = {"F-FEE electronics T FC2 AEB4": list(catalog), "N-FEE electronics T all N-CAMs": list(catalog)}
+            groups.update({f"Group {i}": list(catalog) for i in range(30)})  # the dropdown gets a scrollbar
+            return groups
+
+
+    def create_plugin(context):
+        return Plugin()
+"""
+
+
+def test_group_names_take_one_line_in_the_dropdown(monkeypatch, install):
+    """User-reported: names such as "N-FEE electronics T all N-CAMs (3)" took two lines in the 36-wide selector."""
+
+    from textual.widgets._select import SelectOverlay
+
+    import must_tui.must_app as must_app
+
+    install("demo", LONG_GROUPS_PLUGIN)
+
+    async def check(app, pilot, select, shown, status):
+        assert select.size.width == len("N-FEE electronics T all N-CAMs (3)") + must_app.GROUP_SELECT_CHROME
+        select.expanded = True
+        await pilot.pause()
+        overlay = select.query_one(SelectOverlay)
+        assert overlay.virtual_size.height == overlay.option_count  # one line per option
+
+    _run_app_with_groups(monkeypatch, profile(), check)

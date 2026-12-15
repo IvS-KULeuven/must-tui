@@ -214,6 +214,17 @@ top-level `data_provider`, or `PLATO` when that is missing. That fallback is dep
 - The tool requires network access to the MUST backend.
 - Authentication must be configured in your runtime environment.
 
+### Log file
+
+While must-tui runs, the terminal can't show log messages: the TUI draws over them. must-tui therefore also logs to
+`~/.cache/must-tui/must-tui.log` (`$XDG_CACHE_HOME/must-tui/must-tui.log`): its own messages, those of the CGSE
+libraries and a plugin's (Python `logging`). Look there when something doesn't work and no notification explains
+why, e.g. a plugin that gives no groups.
+
+- INFO and above only, also with `LOG_LEVEL=debug` (some debug messages contain the login token);
+  `LOG_LEVEL=warning` leaves out the INFO messages.
+- Readable by you only; it rotates at 1 MB, keeping three older files (`must-tui.log.1` … `.3`).
+
 ## Python REPL Helpers
 
 The `must_tui.must` module provides two helper functions that are

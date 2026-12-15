@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from .config_init import offer_init_config, run_init_config
+from .log_file import default_log_file, setup_log_file
 from .must_app import MUSTApp
 from .plugins import format_plugin_list, installed_plugins
 from .profile import ConfigError, default_config_file, load_profile
@@ -13,7 +14,10 @@ from textual import log
 
 
 def main():
-    parser = argparse.ArgumentParser(description="MUST TUI — terminal interface for MUST link.")
+    parser = argparse.ArgumentParser(
+        description="MUST TUI — terminal interface for MUST link.",
+        epilog=f"Warnings and errors (also a plugin's) are logged to {default_log_file()}.",
+    )
     parser.add_argument(
         "--config",
         metavar="PATH",
@@ -88,6 +92,9 @@ def main():
                 sys.exit(1)
         else:
             print(f"must-tui: no config file at {config_file}; create one with: must-tui --init-config", file=sys.stderr)
+
+    # The terminal can't show log messages while the TUI runs (Textual draws on stderr): keep them in a file.
+    setup_log_file()
 
     try:
         app = MUSTApp(config_file=args.config, mission=args.mission, startup_plot=startup_plot)

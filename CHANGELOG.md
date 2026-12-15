@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Log file
+
+- must-tui logs to `~/.cache/must-tui/must-tui.log` (`$XDG_CACHE_HOME`), INFO and above, owner-only, rotating at
+  1 MB: log messages on the terminal are drawn over by the TUI, so a plugin's warnings and errors were not visible.
+
+### Parameter groups
+
+- The group selector is as wide as its widest group name with its count (at most 50 columns), so names no longer
+  take two lines in its dropdown.
+
 ### Command line
 
 - Plot at startup: `must-tui --plot PATTERN` plots every parameter the regular expression matches (as the search

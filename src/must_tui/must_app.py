@@ -62,6 +62,7 @@ from must_tui.plugins import (
     parameter_groups_from_plugin,
 )
 from must_tui.catalog import ParameterCatalog
+from must_tui.plot_model import MAX_PLOT_MATCHES, PLOT_MATCHES_CONFIRM  # noqa: F401 (module globals, patched by tests)
 from must_tui.plot_model import PlotModel, merge_reload, plot_summary, reload_outcome
 from must_tui.fetching import MAX_PARALLEL_FETCHES, Fetcher  # noqa: F401 -- also imported from here
 from must_tui.profile import MissionProfile, load_profile
@@ -338,11 +339,6 @@ NAVIGATION_DEBOUNCE = 0.3
 RELOAD_NOTICE_DELAY = 1.0
 """Seconds a reload may take before "Reloading…" is shown; a quicker one only shows its result, one notification."""
 
-PLOT_MATCHES_CONFIRM = 20
-"""Plotting all matches asks first when there are more than this many new parameters."""
-
-MAX_PLOT_MATCHES = 200
-"""Plotting all matches refuses more than this many new parameters: refine the search or pick a group instead."""
 
 
 PLOT_TIME_TICKS = 5

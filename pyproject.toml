@@ -24,6 +24,7 @@ authors = [
 
 [project.scripts]
 must-tui = "must_tui.__main__:main"
+must-gui = "must_tui.gui.__main__:main"  # needs the gui extra
 
 # The built-in, optional `generic` plugin (parameter groups from generic PCF fields), see docs/plugins.md.
 [project.entry-points."must_tui.plugins"]
@@ -40,6 +41,11 @@ docs = [
 ]
 viz = [
     "plotly>=6.8.0",
+]
+# The Qt window (`must-gui`); see docs/gui.md.
+gui = [
+    "PySide6-Essentials>=6.8",
+    "qasync>=0.27",
 ]
 
 [tool.uv]

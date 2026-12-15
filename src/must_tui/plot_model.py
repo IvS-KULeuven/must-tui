@@ -16,6 +16,13 @@ from must_tui.plotting import plot_title
 from must_tui.series import FetchResult
 
 
+PLOT_MATCHES_CONFIRM = 20
+"""Plotting several parameters at once asks first when there are more than this many new ones."""
+
+MAX_PLOT_MATCHES = 200
+"""Plotting several parameters at once refuses more than this many new ones: refine the search or pick a group."""
+
+
 @dataclass
 class Series:
     """One plotted series: a parameter's samples, sorted by time, and what it was fetched for."""

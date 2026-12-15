@@ -57,6 +57,7 @@ nav:
   - Home: index.md
   - User Guide: user.md
   - Using the TUI: usage.md
+  - Using the GUI: gui.md
   - Developer Guide: developer.md
   - Environment: env.md
   - Mission plugins: plugins.md

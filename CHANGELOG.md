@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### GUI
+
+- New: `must-gui`, a Qt window to search and plot the parameters (with the `gui` extra:
+  `pip install 'must-tui[gui]'`). Same configuration, MIB, plugins and recent time ranges as the TUI; pan and zoom
+  with the Matplotlib toolbar fetch what the plotted data doesn't cover. See docs/gui.md for what it can't do yet.
+
 ### Log file
 
 - must-tui logs to `~/.cache/must-tui/must-tui.log` (`$XDG_CACHE_HOME`), INFO and above, owner-only, rotating at

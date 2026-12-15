@@ -7,6 +7,7 @@ import textwrap
 
 import pytest
 
+import must_tui.fetching as fetching
 import must_tui.plugins as plugins
 from must_tui.mib_source import load_mib_async
 from must_tui.plugins import PluginContext, PluginError, activate_plugin, available_plugins, load_plugin
@@ -853,7 +854,7 @@ def _fake_must(monkeypatch, plan):
         metadata_requests.append(name)
         return []
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
     monkeypatch.setattr(must_app, "get_parameter_metadata", fake_metadata)
     return fetches, metadata_requests
 

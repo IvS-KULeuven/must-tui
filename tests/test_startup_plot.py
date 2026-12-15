@@ -6,6 +6,7 @@ import datetime as dt
 import pytest
 from textual.widgets import Input
 
+import must_tui.fetching as fetching
 import must_tui.must_app as must_app
 from must_tui.__main__ import main as cli_main
 from must_tui.startup_plot import StartupPlot, startup_plot_from_args
@@ -110,7 +111,7 @@ def startup_app(monkeypatch):
     monkeypatch.setattr(must_app, "login", fake_login)
     monkeypatch.setattr(must_app, "load_parameter_catalog_async", fake_load_catalog)
     monkeypatch.setattr(must_app, "get_parameter_cache_updated_at", lambda data_provider=None: fresh)
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
     monkeypatch.setattr(must_app.MUSTApp, "_matplotlib_backend_available", lambda self: True)
     monkeypatch.setattr(must_app.MatplotlibPlotter, "start", lambda self: matplotlib.update(started=1))
     # Else the app's window check (every 0.5 s) sees no process and goes back to the TUI plot.

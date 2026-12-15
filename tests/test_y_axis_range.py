@@ -1,6 +1,7 @@
 import asyncio
 import datetime as dt
 
+import must_tui.fetching as fetching
 import must_tui.must_app as must_app
 from must_tui.dialogs import YAxisRangeDialog
 from must_tui.matplotlib_bridge import MatplotlibPlotter
@@ -114,7 +115,7 @@ def test_plot_parameter_does_not_clip_other_traces_in_matplotlib_when_auto(monke
         value = 5.0 if name == "A" else 1500.0  # very different ranges
         yield {"content": [{"data": [{"date": str(_ms(2025, 12, 2, 1)), "value": value}]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
 
     asyncio.run(app._plot_parameter("A"))
     asyncio.run(app._plot_parameter("B"))
@@ -129,7 +130,7 @@ def test_plot_parameter_applies_the_locked_range_to_a_new_selection(monkeypatch)
     async def fake_get_parameter_data(_ctx, _provider, name, start, end, paginated=False, truncated=None):
         yield {"content": [{"data": [{"date": str(_ms(2025, 12, 2, 1)), "value": 5.0}]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
 
     asyncio.run(app._plot_parameter("A"))
 

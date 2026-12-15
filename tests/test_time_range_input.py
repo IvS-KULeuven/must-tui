@@ -7,6 +7,7 @@ from textual.app import App
 from textual.screen import Screen
 from textual.widgets import Button, Checkbox, Input, OptionList
 
+import must_tui.fetching as fetching
 import must_tui.must_app as must_app
 from must_tui.must_app import ParameterMetadata
 from must_tui.dialogs import TimeRangeDialog
@@ -539,7 +540,7 @@ def _app_for_reload(monkeypatch, plotted, server_data, during_fetch=None, trunca
         if name in server_data:
             yield {"content": [{"data": [{"date": str(ms), "value": v} for ms, v in server_data[name]]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
     return app, requests
 
 
@@ -574,7 +575,7 @@ def test_a_slow_reload_first_says_it_is_reloading(monkeypatch):
         await asyncio.sleep(0.1)
         yield {"content": [{"data": [{"date": str(_ms(2025, 10, 1, 12)), "value": 5.0}]}]}
 
-    monkeypatch.setattr(must_app, "get_parameter_data", slow_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", slow_get_parameter_data)
 
     asyncio.run(app._reload_plotted_parameters())
 

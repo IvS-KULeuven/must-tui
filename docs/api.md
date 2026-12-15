@@ -46,6 +46,10 @@ The API reference below is generated from source files in src/must_tui.
 
 ::: must_tui.catalog
 
+## must_tui.fetching
+
+::: must_tui.fetching
+
 ## must_tui.datetimes
 
 ::: must_tui.datetimes

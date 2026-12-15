@@ -11,6 +11,7 @@ UI_FREE_MODULES = [
     "catalog",
     "config_init",
     "datetimes",
+    "fetching",
     "generic_plugin",
     "log_file",
     "matplotlib_bridge",

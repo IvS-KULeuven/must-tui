@@ -7,6 +7,7 @@ import datetime as dt
 import pytest
 from textual.worker import WorkerCancelled
 
+import must_tui.fetching as fetching
 import must_tui.must_app as must_app
 from must_tui.dialogs import ErrorDialog
 from must_tui.series import DerivedParameter
@@ -63,7 +64,7 @@ def plot_app(monkeypatch):
             state["active"] -= 1
 
     monkeypatch.setattr(must_app.MUSTApp, "_initialize_and_show_main_screen", fake_initialize)
-    monkeypatch.setattr(must_app, "get_parameter_data", fake_get_parameter_data)
+    monkeypatch.setattr(fetching, "get_parameter_data", fake_get_parameter_data)
     app = must_app.MUSTApp()
     app.time_range = DAY
     app.notify = lambda message, severity="information", **_kwargs: notifications.append((message, severity))
@@ -134,7 +135,7 @@ def test_at_most_max_parallel_fetches_run_at_once(plot_app, monkeypatch):
             await _plot_matches(app, pilot)  # empty search: the whole list
 
             assert app.plot_widget.labels == names
-            assert state["max_active"] == must_app.MAX_PARALLEL_FETCHES
+            assert state["max_active"] == fetching.MAX_PARALLEL_FETCHES
             assert notifications[-1] == ("Plotted 7 of 7 parameter(s).", "information")
 
     asyncio.run(main())
@@ -144,8 +145,7 @@ def test_derived_parameters_in_a_batch_dont_deadlock_with_one_slot(plot_app, mon
     """The limit is per MUST request: a derived parameter must not hold a slot while its inputs wait for one."""
 
     app, _plan, _delay, _fail, state, notifications = plot_app
-    monkeypatch.setattr(must_app, "MAX_PARALLEL_FETCHES", 1)
-    app._fetch_slots = asyncio.Semaphore(1)
+    app.fetcher.slots = asyncio.Semaphore(1)
     derived = {
         name: DerivedParameter(name, "sum", ("IN_A", "IN_B"), lambda inputs: inputs["IN_A"], plugin="test")
         for name in ("DER_1", "DER_2")

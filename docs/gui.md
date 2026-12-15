@@ -25,13 +25,16 @@ must-gui
 must-gui --mission plato --config path/to/config.json
 ```
 
-The configuration is the one of `must-tui` (see the [User Guide](user.md)). Warnings and errors are also logged to
-`~/.cache/must-tui/must-tui.log`.
+The configuration is the one of `must-tui` (see the [User Guide](user.md)). `must-gui` logs to
+`~/.cache/must-tui/must-tui.log` (under `$XDG_CACHE_HOME` when that is set), as `must-tui` does.
 
 ## Using it
 
 - **Search**: type in the search field (`Ctrl+F`): a regular expression matched against the name and the
-  descriptions, as in the TUI. Untick *Regex* for fuzzy matching. The list shows all matches (no 500 limit).
+  descriptions (case-insensitive), as in the TUI; the list shows all matches (no 500 limit). Untick *Regex* for
+  fuzzy matching: it ranks instead of filtering, so the list always shows the best 100 matches, best first (below
+  the list: "best 100 of …"). A pattern like `T_CCD_VAL$` therefore needs *Regex* ticked. An invalid regular
+  expression (often a half-typed one) is shown in red below the list, which keeps the previous matches.
 - **Groups**: with a plugin that defines parameter groups, the selector above the search field limits the list to one.
 - **Info**: below the list, the selected parameter's MIB fields at once, and its metadata from MUST (data type,
   first and last sample, …) once the selection stays on it for a moment: moving through the list with the arrow
@@ -45,9 +48,15 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). Warn
 - **Pan and zoom** with the plot's toolbar (the arrows-cross and the magnifier). The new range goes into the
   time range fields, and what the fetched data doesn't cover is fetched again.
 - **Stop** (or Esc) stops fetching; what arrived until then is plotted.
+- **Plugins**: the button in the top left corner shows the active plugin (*No plugin* without one); its *Use
+  plugin* switches to another installed plugin (or none) until `must-gui` stops, as
+  `F10` does in the TUI; to use one by default, set `"plugin"` in the mission's configuration (see
+  [Mission plugins](plugins.md)). The active plugin's commands are in the button's menu too, on their keys (see
+  [Commands](plugins.md#commands)).
+- **Help**: `F1` or the *Help* button: what this page says, the keys, and the active plugin's commands.
 - `Ctrl+Q` quits.
 
 ## Not in the GUI yet
 
-Plugin commands, marks, switching plugins, refreshing the
+Marks, refreshing the
 MIB or the parameter catalog (both are refreshed by `must-tui`), a locked Y range, and `--plot` at startup.

@@ -8,6 +8,11 @@ thread themselves, so a command can call them from either. An `async` command ru
 a dialog is open, e.g. the one of `show_markdown()`, so call that last.
 
 Only what is documented here is part of the plugin API; don't reach into the app itself.
+
+The same commands run in the TUI (`MUSTApp`) and the GUI (`gui.window.MainWindow`): both offer what this class
+uses of them, `profile`, `catalog` (a `ParameterCatalog`), `plot_model`, `time_range`, `selected_parameter`,
+`notify()`, `show_plugin_markdown()`, `select_parameter()`, `select_group()`, `set_time_range_from_plugin()` and
+`call_from_thread()` (run a function on the UI thread from another thread, return its result).
 """
 
 from __future__ import annotations
@@ -69,7 +74,7 @@ class CommandContext:
     @property
     def plotted_parameters(self) -> list[str]:
         """The MIB names of the plotted parameters, in plot order, each once."""
-        return list(dict.fromkeys(self._app.plot_widget.labels))
+        return self._app.plot_model.names()
 
     @property
     def time_range(self) -> TimeRange:

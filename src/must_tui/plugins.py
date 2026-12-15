@@ -331,12 +331,15 @@ def commands_from_plugin(plugin: LoadedPlugin) -> list[PluginCommand]:
 
 
 def check_command_keys(
-    commands: Iterable[PluginCommand], reserved: Iterable[str], plugin_name: str = "plugin"
+    commands: Iterable[PluginCommand],
+    reserved: Iterable[str],
+    plugin_name: str = "plugin",
+    where: str = "the command palette (Ctrl+P)",
 ) -> tuple[list[PluginCommand], list[str]]:
     """Drop the keys that a plugin command can't have (the command stays, in the command palette).
 
     A key must match `PLUGIN_KEY_PATTERN`, not be in `reserved` (keys must-tui and Textual use) or `TERMINAL_KEYS`,
-    and not be taken by an earlier command.
+    and not be taken by an earlier command. `where`: where the command still is, for the message.
 
     Returns:
         The commands (with `key=None` where it was dropped), and a message per dropped key.
@@ -356,7 +359,7 @@ def check_command_keys(
             if problem:
                 warnings.append(
                     f"Plugin {plugin_name}: command '{command.title}' gets no key {key!r} ({problem}); "
-                    "it is in the command palette (Ctrl+P)."
+                    f"it is in {where}."
                 )
                 command = PluginCommand(command.id, command.title, command.run, command.help, None)
             else:

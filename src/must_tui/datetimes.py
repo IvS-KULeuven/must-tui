@@ -20,6 +20,14 @@ def utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
 
+def naive_utc(value: datetime.datetime) -> datetime.datetime:
+    """`value` as must-tui keeps every time: naive UTC. A naive value is taken to be UTC already."""
+
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+
 def utc_timestamp(value: datetime.datetime) -> float:
     """POSIX timestamp of a naive UTC `datetime` (unlike `value.timestamp()`, which would take it as local time)."""
 

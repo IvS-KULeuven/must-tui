@@ -67,7 +67,7 @@ from must_tui.plot_model import PlotModel, merge_reload, plot_summary, reload_ou
 from must_tui.fetching import MAX_PARALLEL_FETCHES, Fetcher  # noqa: F401 -- also imported from here
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
-from must_tui.datetimes import TimeRange, format_datetime, utc_timestamp
+from must_tui.datetimes import TimeRange, format_datetime, naive_utc, utc_timestamp
 from must_tui.time_range_input import TimeRangeInput
 from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, parameter_data_range  # noqa: F401 -- also from here
 from must_tui.parameter_metadata import metadata_for_provider
@@ -2233,11 +2233,6 @@ class MUSTApp(App[None]):
 
     def set_time_range_from_plugin(self, time_range: TimeRange) -> None:
         """Apply `time_range` (from a plugin command) as if typed in the time range fields."""
-
-        def naive_utc(value: datetime.datetime) -> datetime.datetime:
-            if value.tzinfo is None:
-                return value
-            return value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
 
         self._require_main_screen()
         time_range = TimeRange(naive_utc(time_range.start), naive_utc(time_range.end))

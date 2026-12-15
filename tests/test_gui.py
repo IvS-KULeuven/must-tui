@@ -125,9 +125,27 @@ def _run(qt_app, test):
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+async def _activate(window):
+    """Show `window` and wait until it is the active one: Qt delivers window shortcuts to the active window only.
+    Ask the QWindow: QWidget.isActiveWindow() said True offscreen while it wasn't (after an earlier test's window)."""
+
+    window.show()
+    window.raise_()
+    window.activateWindow()
+    window.windowHandle().requestActivate()
+    for _ in range(100):
+        if window.windowHandle().isActive():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the window didn't become active")
+
+
 async def _search(window, text, regex=True):
     window.regex_box.setChecked(regex)
     window.search_edit.setText(text)
+    # setText() also started the debounced search: stop it, or (on a slow machine) it starts a second search while
+    # this one runs, which then counts as outdated and leaves the list as it was.
+    window._search_timer.stop()
     await window._search()
 
 
@@ -140,9 +158,23 @@ def test_startup_fills_the_list_and_the_search_filters_it(monkeypatch, qt_app):
         await _search(window, "^temp")
         assert window.list_model.labels == ["TEMP_A [Temp A]", "TEMP_B [Temp B]"]
         assert window.match_label.text() == "2 of 3"
+        assert window.search_edit.placeholderText() == "Search parameters: regular expression…"
         await _search(window, "temp_[")
         assert window.match_label.text().startswith("Invalid regex")
+        assert "color" in window.match_label.styleSheet()  # shown in red
         assert len(window.list_model.labels) == 2  # the previous result stays
+
+        await _search(window, "temp a", regex=False)
+        assert window.list_model.labels[0] == "TEMP_A [Temp A]"  # the best match first
+        assert window.match_label.text() == f"best {len(window.list_model.labels)} of 3 (fuzzy)"
+        assert window.match_label.styleSheet() == ""
+        assert window.search_edit.placeholderText() == "Search parameters: fuzzy, best 100 first…"
+
+        window.regex_box.setChecked(True)  # what clicking the box does: searches again, as a regex
+        window._search_timer.stop()
+        await window._search()
+        assert window.list_model.labels == ["TEMP_A [Temp A]"]  # the regex matches the description "Temp A"
+        assert window.match_label.text() == "1 of 3"
 
     _run(qt_app, test)
 
@@ -304,15 +336,7 @@ def test_escape_stops_and_ctrl_q_closes_the_window(monkeypatch, qt_app):
     _fake_must(monkeypatch)
 
     async def test(window):
-        window.show()
-        # Qt delivers window shortcuts to the active window only. Ask the QWindow: QWidget.isActiveWindow() said
-        # True offscreen while it wasn't (after an earlier test's window).
-        window.windowHandle().requestActivate()
-        for _ in range(50):
-            if window.windowHandle().isActive():
-                break
-            await asyncio.sleep(0.02)
-        assert window.windowHandle().isActive()
+        await _activate(window)
         stops = []
         monkeypatch.setattr(window.fetcher, "stop_all", lambda: stops.append(True))
         window.search_edit.setFocus()
@@ -370,8 +394,14 @@ def test_closing_the_window_ends_must_gui(tmp_path):
         "from must_tui.gui.__main__ import import_qt, main\n"
         "import_qt()\n"
         "app = QApplication([])\n"
-        "close = lambda: [w.close() for w in app.topLevelWidgets() if type(w).__name__ == 'MainWindow']\n"
-        "QTimer.singleShot(1500, close)\n"
+        # Close the window once it shows (startup takes a few seconds with a new Matplotlib font cache).
+        "def close():\n"
+        "    windows = [w for w in app.topLevelWidgets() if type(w).__name__ == 'MainWindow' and w.isVisible()]\n"
+        "    if windows:\n"
+        "        QTimer.singleShot(500, lambda: [w.close() for w in windows])\n"
+        "    else:\n"
+        "        QTimer.singleShot(100, close)\n"
+        "QTimer.singleShot(100, close)\n"
         "main([])\n"
     )
     env = {
@@ -393,6 +423,9 @@ def test_plugin_groups_fill_the_selector_and_filter_the_list(monkeypatch, qt_app
 
         def has_hook(self, hook):
             return hook == "parameter_groups"
+
+        def call(self, _hook, *_args, default=None):
+            return default
 
     monkeypatch.setenv("MUST_TUI_PLUGIN", "fake")
     monkeypatch.setattr(window_module, "activate_plugin", lambda _profile: (FakePlugin(), None))
@@ -488,3 +521,351 @@ def test_no_metadata_request_offline_for_a_derived_parameter_or_after_a_failure(
         assert "failed (see the log)" in window.info_view.toPlainText()
 
     _run(qt_app, derived_and_failure)
+
+
+def _plugin_with_commands(monkeypatch, commands):
+    """Activate a real `LoadedPlugin` (name "cmds") whose `commands()` hook returns `commands`."""
+
+    from must_tui.plugins import LoadedPlugin
+
+    class Plugin:
+        name = "cmds"
+
+        def commands(self):
+            return commands
+
+    loaded = LoadedPlugin("cmds", "test:create", None, Plugin())
+    monkeypatch.setenv("MUST_TUI_PLUGIN", "cmds")
+    monkeypatch.setattr(window_module, "activate_plugin", lambda _profile: (loaded, None))
+    return loaded
+
+
+def test_plugin_commands_are_in_the_menu_with_their_keys(monkeypatch, qt_app):
+    _fake_must(monkeypatch)
+    _plugin_with_commands(monkeypatch, [
+        {"id": "hello", "title": "Say hello", "run": lambda ctx: None, "help": "Greets", "key": "ctrl+g"},
+        {"id": "quit", "title": "Takes Ctrl+Q", "run": lambda ctx: None, "key": "ctrl+q"},
+        {"id": "nokey", "title": "No key", "run": lambda ctx: None},
+    ])
+
+    async def test(window):
+        assert window.plugin_button.text() == "Plugin: cmds"
+        actions = {action.text(): action for action in window.plugin_menu.actions() if not action.isSeparator()}
+        assert list(actions) == ["Use plugin", "Say hello", "Takes Ctrl+Q", "No key"]
+        assert actions["Say hello"].shortcut().toString() == "Ctrl+G"
+        assert actions["Say hello"].toolTip() == "Greets"
+        assert actions["Takes Ctrl+Q"].shortcut().isEmpty()  # must-gui's own key
+        assert "gets no key 'ctrl+q' (it is already in use); it is in the plugin button's menu." in (
+            window.statusBar().currentMessage()
+        )
+
+    _run(qt_app, test)
+
+
+def test_a_command_on_a_worker_thread_drives_the_window(monkeypatch, qt_app):
+    import threading
+
+    _fake_must(monkeypatch)
+    seen = {}
+
+    def run(ctx):
+        seen["thread"] = threading.current_thread() is not threading.main_thread()
+        seen["before"] = (ctx.selected_parameter, ctx.plotted_parameters, ctx.group, ctx.groups)
+        brussels_summer = dt.timezone(dt.timedelta(hours=2))
+        ctx.set_time_range(dt.datetime(2025, 10, 1, tzinfo=brussels_summer), dt.datetime(2025, 10, 2))
+        ctx.select_parameter("TEMP_B")
+        try:
+            ctx.select_group("nope")
+        except ValueError as exc:
+            seen["error"] = str(exc)
+        ctx.notify("done")
+
+    _plugin_with_commands(monkeypatch, [{"id": "drive", "title": "Drive", "run": run}])
+
+    async def test(window):
+        await window.start_plugin_command("drive")
+        assert seen["thread"]
+        assert seen["before"] == (None, [], None, {})
+        assert seen["error"] == "There is no parameter group 'nope'."
+        assert window.time_range == TimeRange(dt.datetime(2025, 9, 30, 22), dt.datetime(2025, 10, 2))  # UTC
+        assert window.info_name == "TEMP_B"
+        await window._tasks["plot"]
+        assert window.plot_model.names() == ["TEMP_B"]
+        assert window.statusBar().currentMessage() == "cmds: done"
+
+    _run(qt_app, test)
+
+
+def test_async_and_failing_commands_and_markdown(monkeypatch, qt_app):
+    _fake_must(monkeypatch)
+
+    async def show(ctx):
+        ctx.show_markdown("Report", "# Title\n\nSome **text**.")
+
+    def fail(_ctx):
+        raise RuntimeError("boom")
+
+    loaded = _plugin_with_commands(monkeypatch, [
+        {"id": "show", "title": "Show", "run": show},
+        {"id": "fail", "title": "Fail", "run": fail},
+    ])
+
+    async def test(window):
+        await window.start_plugin_command("show")
+        (dialog,) = window._markdown_dialogs
+        assert dialog.windowTitle() == "Report" and dialog.isVisible()
+        assert "Some text." in dialog.findChild(window_module.QTextBrowser).toPlainText()
+        dialog.close()
+        assert window._markdown_dialogs == []
+
+        await window.start_plugin_command("fail")
+        assert window.statusBar().currentMessage() == "Plugin cmds: 'Fail' failed: boom"
+        assert "fail" in window.plugin_commands and loaded.disabled_hooks == set()  # the command stays
+
+    _run(qt_app, test)
+
+
+def _menu_texts(menu):
+    return [action.text() for action in menu.actions() if not action.isSeparator()]
+
+
+def test_without_a_plugin_the_menu_offers_the_installed_ones(monkeypatch, qt_app):
+    from must_tui.plugins import PluginInfo
+
+    _fake_must(monkeypatch)
+    monkeypatch.setattr(window_module, "installed_plugins", lambda: [
+        PluginInfo("generic", "must_tui.generic_plugin:create_plugin", None),
+        PluginInfo("plato", "must_tui_plato.plugin:create_plugin", None),
+    ])
+
+    async def test(window):
+        assert window.plugin is None
+        assert window.menuBar().actions() == []  # the plugin is a button above the search field, not a menu bar
+        assert window.plugin_button.text() == "No plugin" and window.plugin_button.menu() is window.plugin_menu
+        assert _menu_texts(window.plugin_menu) == ["Use plugin"]
+        window._fill_use_plugin_menu()
+        use = window.use_plugin_menu.actions()
+        assert [action.text() for action in use] == ["No plugin", "generic", "plato"]
+        assert [action.isChecked() for action in use] == [True, False, False]
+
+    _run(qt_app, test)
+
+
+def test_switching_plugins_brings_commands_groups_and_derived_and_takes_them_away(monkeypatch, qt_app):
+    from must_tui.plugins import LoadedPlugin
+
+    _fake_must(monkeypatch)
+
+    class Plugin:
+        name = "cmds"
+
+        def commands(self):
+            return [{"id": "hello", "title": "Say hello", "run": lambda ctx: None}]
+
+        def parameter_groups(self, catalog, mib):
+            return {"Temps": ["TEMP_A", "TEMP_B"]}
+
+        def derived_parameters(self, catalog, mib):
+            return [{"name": "SUM", "description": "A plus B", "inputs": ["TEMP_A", "TEMP_B"],
+                     "compute": lambda data: (data["TEMP_A"][0], [a + b for a, b in zip(data["TEMP_A"][1],
+                                                                                         data["TEMP_B"][1])])}]
+
+    loaded = LoadedPlugin("cmds", "test:create", None, Plugin())
+    activated = []
+
+    def fake_activate(profile):
+        activated.append(profile.plugin)
+        if profile.plugin == "broken":
+            return None, "Plugin 'broken' can't be loaded: boom"
+        return loaded, None
+
+    monkeypatch.setattr(window_module, "activate_plugin", fake_activate)
+
+    async def test(window):
+        assert await window.switch_plugin("cmds")
+        assert window.profile.plugin == "cmds" and window.plugin is loaded
+        assert window.statusBar().currentMessage() == "Plugin cmds is active until must-gui stops."
+        assert _menu_texts(window.plugin_menu) == ["Use plugin", "Say hello"]
+        assert "plugin: cmds" in window.status_label.text()
+        assert not window.group_select.isHidden()
+        window.show()
+        QApplication.processEvents()
+        button, select, search = window.plugin_button, window.group_select, window.search_edit
+        assert select.geometry().center().y() == button.geometry().center().y()  # the groups next to the plugin
+        assert search.geometry().top() > button.geometry().bottom()  # the search on the line below
+        assert "SUM [derived: A plus B]" in window.list_model.labels
+
+        window.time_range = DAY
+        await window.plot_parameters(["TEMP_A", "SUM"])
+        assert window.plot_model.names() == ["TEMP_A", "SUM"]
+        window.show_parameter_info("SUM")
+
+        assert not await window.switch_plugin("broken")  # the current plugin stays
+        assert window.plugin is loaded and window.profile.plugin == "cmds"
+        assert "can't be loaded" in window.statusBar().currentMessage()
+
+        assert await window.switch_plugin(None)
+        assert window.plugin is None and window.profile.plugin is None
+        assert window.plot_model.names() == ["TEMP_A"]  # the derived series is gone, MUST's stays
+        assert _menu_texts(window.plugin_menu) == ["Use plugin"] and window.plugin_button.text() == "No plugin"
+        assert window.group_select.isHidden() and window.catalog.group is None
+        assert all("derived" not in label for label in window.list_model.labels)
+        assert window.info_name is None
+        assert activated == ["cmds", "broken"]
+
+    _run(qt_app, test)
+
+
+def test_a_commands_key_works_without_opening_the_menu(monkeypatch, qt_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _fake_must(monkeypatch)
+    ran = []
+    _plugin_with_commands(monkeypatch, [{"id": "hello", "title": "Say hello", "run": ran.append, "key": "ctrl+g"}])
+
+    async def test(window):
+        # A few tries: in the full suite the key was once not delivered (not reproduced since; most likely offscreen
+        # window activation). A shortcut that doesn't work at all still fails all three.
+        states = []
+        for _ in range(3):
+            await _activate(window)
+            window.list_view.setFocus()
+            QTest.keyClick(window.list_view, Qt.Key.Key_G, Qt.KeyboardModifier.ControlModifier)
+            if "plugin-command" in window._tasks:
+                break
+            states.append((window.windowHandle().isActive(), type(QApplication.focusWidget()).__name__))
+        assert "plugin-command" in window._tasks, f"Ctrl+G did nothing; (active, focus) per try: {states}"
+        await asyncio.wait([window._tasks["plugin-command"]])
+        assert len(ran) == 1
+
+    _run(qt_app, test)
+
+
+def test_the_group_dropdown_scrolls_instead_of_filling_the_screen(monkeypatch, qt_app):
+    """PLATO has 49 groups: in the Fusion style the dropdown showed them all, as tall as the screen, without a
+    scrollbar, so the last ones (the user's own) couldn't be reached."""
+
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        window.catalog.set_groups({f"Group {index}": frozenset({"TEMP_A"}) for index in range(49)})
+        window._update_group_select()
+        window.show()
+        select = window.group_select
+        select.showPopup()
+        QApplication.processEvents()
+        view = select.view()
+        rows_shown = view.viewport().height() / view.sizeHintForRow(0)
+        select.hidePopup()
+        assert select.count() == 50
+        assert rows_shown <= window_module.GROUP_SELECT_MAX_ROWS + 0.5
+        assert view.verticalScrollBar().maximum() > 0  # the rest is reached by scrolling
+
+    _run(qt_app, test)
+
+
+def test_the_content_keeps_a_margin_from_the_window_edges(monkeypatch, qt_app):
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        window.show()
+        QApplication.processEvents()
+        margin = window_module.WINDOW_MARGIN
+        button = window.plugin_button.mapTo(window, window.plugin_button.rect().topLeft())
+        assert button.x() >= margin and button.y() >= margin
+        for widget in window.findChildren(window_module.QPushButton):  # Apply, Clear plot, …: none at the edge
+            if widget.isVisible():
+                right = widget.mapTo(window, widget.rect().topRight()).x()
+                assert right <= window.width() - margin, widget.text()
+
+    _run(qt_app, test)
+
+
+def test_the_plot_toolbar_is_as_high_as_the_other_buttons(monkeypatch, qt_app):
+    """Matplotlib's toolbar icons are 24 px (a 39 px toolbar): far bigger than the rest of the window."""
+
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        window.show()
+        QApplication.processEvents()
+        toolbar = window.plot_canvas.toolbar
+        text_height = window.fontMetrics().height()
+        assert toolbar.iconSize().height() == text_height
+        apply_button = next(b for b in window.findChildren(window_module.QPushButton) if b.text() == "Apply")
+        assert toolbar.height() <= apply_button.height() + 2
+
+    _run(qt_app, test)
+
+
+def test_the_plot_text_is_as_large_as_the_window_text(monkeypatch, qt_app):
+    """Matplotlib's own 10 pt at 100 dpi gave 14 px tick labels (a 17 px title) next to the window's 12 px text."""
+
+    from PySide6.QtGui import QFontInfo
+
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        window.time_range = DAY
+        await window.plot_parameters(["TEMP_A"])
+        canvas = window.plot_canvas
+        axes = canvas.axes
+        window_pixels = QFontInfo(canvas.font()).pixelSize()
+        dpi = getattr(canvas.figure, "_original_dpi", None) or canvas.figure.dpi
+
+        def pixels(text):
+            return text.get_fontsize() * dpi / 72
+
+        canvas.canvas.draw()
+        for text in [*axes.get_xticklabels(), *axes.get_yticklabels(), axes.xaxis.label,
+                     axes.xaxis.get_offset_text(), *axes.get_legend().get_texts()]:
+            assert abs(pixels(text) - window_pixels) < 0.5, text.get_text()
+        from must_tui.gui.plot_canvas import TITLE_SCALE
+
+        assert abs(pixels(axes.title) - window_pixels * TITLE_SCALE) < 0.5
+
+    _run(qt_app, test)
+
+
+def test_f1_and_the_help_button_show_the_help_with_the_keys_and_plugin_commands(monkeypatch, qt_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _fake_must(monkeypatch)
+    _plugin_with_commands(monkeypatch, [
+        {"id": "hello", "title": "Say hello", "run": lambda ctx: None, "help": "Greets", "key": "ctrl+g"},
+        {"id": "f1", "title": "Wants F1", "run": lambda ctx: None, "key": "f1"},
+    ])
+
+    async def test(window):
+        await _activate(window)
+        window.list_view.setFocus()
+        QTest.keyClick(window.list_view, Qt.Key.Key_F1)
+        dialog = window._help_dialog
+        assert dialog is not None and dialog.isVisible() and dialog.windowTitle() == "MUST GUI help"
+        shown = dialog.findChild(window_module.QTextBrowser).toPlainText()
+        assert "Finding a parameter" in shown and "Say hello" in shown and "This help" in shown
+
+        markdown = window_module.help_markdown(window.plugin, window.plugin_commands)
+        for key, _method, description in window_module.WINDOW_KEYS:
+            assert f"| {key} | {description} |" in markdown, key
+        assert "| Ctrl+G | Say hello | Greets |" in markdown
+        assert "| – | Wants F1 |" in markdown  # F1 is the help's: the command gets no key
+        assert "<!--" not in markdown
+
+        window.help_button.click()  # again: the same window, to the front
+        assert window._help_dialog is dialog
+        dialog.close()
+        window.help_button.click()
+        assert window._help_dialog is not dialog and window._help_dialog.isVisible()
+
+    _run(qt_app, test)
+
+
+def test_the_help_says_which_plugin_is_active():
+    from must_tui.plugins import LoadedPlugin
+
+    assert "No plugin is active." in window_module.help_markdown(None, {})
+    plugin = LoadedPlugin("plato", "x:y", None, object())
+    assert "Plugin plato has no commands." in window_module.help_markdown(plugin, {})

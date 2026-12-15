@@ -8,18 +8,23 @@ data from MUST), `PlotModel` (what's plotted) and the decisions next to it (`plo
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import html
+import importlib.resources
+import inspect
 import re
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 from egse.log import logging
 from PySide6.QtCore import QAbstractListModel, QItemSelectionModel, QModelIndex, Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QActionGroup, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -36,7 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from must_tui.catalog import ParameterCatalog
-from must_tui.datetimes import TimeRange, format_datetime, parse_datetime
+from must_tui.datetimes import TimeRange, format_datetime, naive_utc, parse_datetime
 from must_tui.fetching import Fetcher
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async
 from must_tui.must import MustContext, get_parameter_metadata, load_parameter_catalog_async, login
@@ -50,9 +55,18 @@ from must_tui.plot_model import (
     plot_summary,
     reload_outcome,
 )
-from must_tui.plugins import LoadedPlugin, activate_plugin, parameter_groups_from_plugin
+from must_tui.plugin_context import CommandContext
+from must_tui.plugins import (
+    LoadedPlugin,
+    PluginCommand,
+    activate_plugin,
+    check_command_keys,
+    commands_from_plugin,
+    installed_plugins,
+    parameter_groups_from_plugin,
+)
 from must_tui.profile import MissionProfile
-from must_tui.search import match_options
+from must_tui.search import MAX_FUZZY_MATCHES, match_options
 from must_tui.series import derived_parameter_metadata, derived_parameters_from_plugin
 from must_tui.time_ranges import (
     add_recent_time_range,
@@ -75,8 +89,67 @@ METADATA_DELAY_MS = 400
 """Milliseconds the selection must stay on a parameter before its metadata is requested from MUST: moving through
 the list with the arrow keys makes no request per row."""
 
+WINDOW_KEYS = [
+    ("F1", "show_help", "This help"),
+    ("Ctrl+F", "focus_search", "Go to the search field"),
+    ("Esc", "stop_fetching", "Stop fetching (what arrived is plotted)"),
+    ("Ctrl+Q", "close", "Quit"),
+]
+"""The window's own keys: (key, `MainWindow` method, description). Bound from here and listed in the help from
+here, so the two can't differ."""
+
+OTHER_KEYS = [
+    ("Enter / double-click", "Plot the selected parameters (in the list)"),
+    ("Ctrl-click / Shift-click", "Select several parameters (in the list)"),
+]
+"""Keys of the widgets themselves, for the help."""
+
+RESERVED_KEYS = frozenset(
+    {key.lower() for key, _, _ in WINDOW_KEYS} | {"ctrl+a", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+y", "ctrl+z"}
+)
+"""Keys a plugin command can't have in the GUI: the window's own, and the text fields' editing keys."""
+
+HELP_FILE = "data/gui-help.md"
+"""The help (F1), in the package (`src/data/` in the repository)."""
+
+WINDOW_MARGIN = 8
+"""Pixels between the window's edges and its content (and between the two panes)."""
+
+GROUP_SELECT_MAX_ROWS = 20
+"""Rows the group selector's dropdown shows at most; it scrolls for more."""
+
 STATUS_MESSAGE_MS = 15_000
 """How long a summary stays in the status bar (a warning stays until the next message)."""
+
+
+def help_markdown(plugin: LoadedPlugin | None, commands: dict[str, PluginCommand]) -> str:
+    """The bundled help (`HELP_FILE`), with the keys (`WINDOW_KEYS`, `OTHER_KEYS`) and the active plugin's
+    commands filled in."""
+
+    text = importlib.resources.files("must_tui").joinpath(HELP_FILE).read_text(encoding="utf-8")
+    rows = [(key, description) for key, _, description in WINDOW_KEYS] + OTHER_KEYS
+    keys = "| Key | Does |\n| --- | --- |\n" + "\n".join(f"| {key} | {description} |" for key, description in rows)
+    if plugin is None:
+        plugin_part = "No plugin is active."
+    elif not commands:
+        plugin_part = f"Plugin {plugin.name} has no commands."
+    else:
+        header = f"Commands of plugin {plugin.name}:\n\n| Key | Command | Does |\n| --- | --- | --- |\n"
+        plugin_part = header + "\n".join(
+            f"| {qt_key(command.key) if command.key else '–'} | {command.title} | {command.help} |"
+            for command in commands.values()
+        )
+    return text.replace("<!-- KEYS -->", keys).replace("<!-- PLUGIN_COMMANDS -->", plugin_part)
+
+
+def qt_key(key: str) -> str:
+    """A plugin command's key (Textual's id: `ctrl+g`, `f7`) as a `QKeySequence` string (`Ctrl+G`, `F7`)."""
+
+    def part(name: str) -> str:
+        is_function_key = name[:1] == "f" and name[1:].isdigit()
+        return name.upper() if len(name) == 1 or is_function_key else name.capitalize()
+
+    return "+".join(part(name) for name in key.split("+"))
 
 
 class ParameterListModel(QAbstractListModel):
@@ -128,6 +201,11 @@ class MainWindow(QMainWindow):
         """The parameter in the info panel (the list's current one)."""
         self.metadata: dict | None = None
         """MUST's metadata of `info_name`: `None` while not (yet) loaded."""
+        self.plugin_commands: dict[str, PluginCommand] = {}
+        """The active plugin's commands by id (in the plugin button's menu)."""
+        self._loop: asyncio.AbstractEventLoop | None = None
+        """The (qasync) event loop, for `call_from_thread()`; set by `start()`."""
+        self._markdown_dialogs: list[QDialog] = []
         self._metadata_note = ""
         """Shown instead of the metadata while there is none: "loading…", "offline", a failure."""
         self._startup_warnings: list[str] | None = None
@@ -145,13 +223,21 @@ class MainWindow(QMainWindow):
         # Left: group, search, the list, the parameter info.
         self.group_select = QComboBox()
         self.group_select.setVisible(False)
+        # In the Fusion style, a dropdown shows every entry at once, as tall as the screen and without a scrollbar,
+        # so the last groups (PLATO: 49 of them) couldn't be reached; `combobox-popup: 0` makes it respect
+        # maxVisibleItems and scroll.
+        self.group_select.setStyleSheet("QComboBox { combobox-popup: 0; }")
+        self.group_select.setMaxVisibleItems(GROUP_SELECT_MAX_ROWS)
         self.group_select.currentIndexChanged.connect(self._group_changed)
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Search parameters (regex)…")
         self.search_edit.setClearButtonEnabled(True)
         self.regex_box = QCheckBox("Regex")
         self.regex_box.setChecked(True)
-        self.regex_box.setToolTip("Unticked: fuzzy matching, best matches first")
+        self.regex_box.setToolTip(
+            "Ticked: the parameters a regular expression matches (name or descriptions, case-insensitive).\n"
+            f"Unticked: fuzzy matching, the best {MAX_FUZZY_MATCHES} matches first (it ranks, it doesn't filter)."
+        )
+        self.regex_box.toggled.connect(lambda _checked: self._show_search_mode())
         self.match_label = QLabel("")
         self.list_model = ParameterListModel(self)
         self.list_view = QListView()
@@ -178,19 +264,35 @@ class MainWindow(QMainWindow):
         self.search_edit.textChanged.connect(lambda _text: self._search_timer.start())
         self.regex_box.toggled.connect(lambda _checked: self._search_timer.start())
 
+        # Top left: the plugin (a dropdown: switch plugin, its commands), and its parameter groups next to it.
+        self.plugin_menu = QMenu(self)
+        self.plugin_menu.setToolTipsVisible(True)
+        self.use_plugin_menu = self.plugin_menu.addMenu("Use plugin")
+        self.use_plugin_menu.aboutToShow.connect(self._fill_use_plugin_menu)
+        self._command_actions: list = []
+        self.plugin_button = QToolButton()
+        self.plugin_button.setText("No plugin")
+        self.plugin_button.setToolTip("Switch plugin, and the active plugin's commands")
+        self.plugin_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.plugin_button.setMenu(self.plugin_menu)
+        top_row = QHBoxLayout()
+        top_row.addWidget(self.plugin_button, 0, Qt.AlignmentFlag.AlignLeft)  # its own width, also without groups
+        top_row.addWidget(self.group_select, 1)
+
         search_row = QHBoxLayout()
         search_row.addWidget(self.search_edit, 1)
         search_row.addWidget(self.regex_box)
         list_panel = QWidget()
         list_layout = QVBoxLayout(list_panel)
         list_layout.setContentsMargins(0, 0, 0, 0)
-        list_layout.addWidget(self.group_select)
+        list_layout.addLayout(top_row)
         list_layout.addLayout(search_row)
         list_layout.addWidget(self.list_view, 1)
         list_row = QHBoxLayout()
         list_row.addWidget(self.match_label, 1)
         list_row.addWidget(self.plot_selected_button)
         list_layout.addLayout(list_row)
+        self._show_search_mode()
         left = QSplitter(Qt.Orientation.Vertical)
         left.addWidget(list_panel)
         left.addWidget(self.info_view)
@@ -217,6 +319,10 @@ class MainWindow(QMainWindow):
         self.points_box.toggled.connect(self._points_only_changed)
         clear_button = QPushButton("Clear plot")
         clear_button.clicked.connect(self.clear_plot)
+        self.help_button = QPushButton("Help")
+        self.help_button.setToolTip("Help (F1)")
+        self.help_button.clicked.connect(self.show_help)
+        self._help_dialog: QDialog | None = None
 
         time_row = QHBoxLayout()
         time_row.addWidget(QLabel("Start"))
@@ -228,6 +334,7 @@ class MainWindow(QMainWindow):
         time_row.addStretch(1)
         time_row.addWidget(self.points_box)
         time_row.addWidget(clear_button)
+        time_row.addWidget(self.help_button)
 
         self.progress_label = QLabel("")
         self.stop_button = QPushButton("Stop")
@@ -252,14 +359,21 @@ class MainWindow(QMainWindow):
         splitter.addWidget(left)
         splitter.addWidget(right)
         splitter.setSizes([420, 980])
-        self.setCentralWidget(splitter)
+        splitter.setHandleWidth(WINDOW_MARGIN)
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(WINDOW_MARGIN, WINDOW_MARGIN, WINDOW_MARGIN, 0)  # the status bar below
+        central_layout.addWidget(splitter)
+        self.setCentralWidget(central)
+
 
         self.status_label = QLabel("")
         self.statusBar().addPermanentWidget(self.status_label)
+        self.statusBar().setContentsMargins(WINDOW_MARGIN, 0, WINDOW_MARGIN, 0)
 
-        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=lambda: self.fetcher.stop_all())
-        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.search_edit.setFocus)
-        QShortcut(QKeySequence("Ctrl+Q"), self, activated=self.close)
+        for key, method, _description in WINDOW_KEYS:
+            # Looked up when pressed (tests replace e.g. fetcher.stop_all).
+            QShortcut(QKeySequence(key), self, activated=lambda method=method: getattr(self, method)())
 
     # --- startup ----------------------------------------------------------------------------------------------
 
@@ -267,6 +381,7 @@ class MainWindow(QMainWindow):
         """Log in, load the plugin, MIB and parameter catalog, then fill the list (the TUI's loading screen)."""
 
         self._startup_warnings = []
+        self._loop = asyncio.get_running_loop()
         self._message("Logging in to MUST…")
         ctx = await login(profile=self.profile)
         if not ctx.authenticated:
@@ -282,6 +397,8 @@ class MainWindow(QMainWindow):
             self.plugin, error = await asyncio.to_thread(activate_plugin, self.profile)
             if error:
                 self._message(error, "warning")
+            for warning in self._apply_plugin_commands():
+                self._message(warning, "warning")
 
         self._message("Loading the MIB…")
         self.mib = await load_mib_async(self.profile, allow_stale=True)
@@ -294,18 +411,23 @@ class MainWindow(QMainWindow):
             data_provider=self.profile.data_provider, ctx=ctx
         )
         self.catalog.parameters = parameters
-        if self.plugin is not None:
-            await self._apply_plugin_parameters()
-        self.catalog.rebuild(self._describe())
-        self._update_group_select()
-        self._update_status()
-        await self._search()
+        await self._apply_catalog()
         # The progress messages above replaced each warning at once: show them again, together.
         warnings, self._startup_warnings = self._startup_warnings, None
         if warnings:
             self._message(" · ".join(warnings), "warning", logged=True)
         else:
             self._message(f"Ready: {len(self.catalog.all_labels):,} parameters.")
+
+    async def _apply_catalog(self) -> None:
+        """Rebuild the list for the catalog, MIB and plugin (descriptions, derived parameters, groups)."""
+
+        if self.plugin is not None:
+            await self._apply_plugin_parameters()
+        self.catalog.rebuild(self._describe())
+        self._update_group_select()
+        self._update_status()
+        await self._search()
 
     async def _apply_plugin_parameters(self) -> None:
         plugin, parameters, mib = self.plugin, self.catalog.parameters, self.catalog.mib
@@ -330,6 +452,197 @@ class MainWindow(QMainWindow):
             return None
         return lambda *args: plugin.call("parameter_description", *args)
 
+    # --- plugin commands ------------------------------------------------------------------------------------
+
+    def _apply_plugin_commands(self) -> list[str]:
+        """Put the active plugin's commands in the plugin button's menu, with their keys; returns a message per key
+        refused."""
+
+        for action in self._command_actions:
+            self.plugin_menu.removeAction(action)
+            action.deleteLater()
+        self._command_actions = []
+        commands: list[PluginCommand] = []
+        warnings: list[str] = []
+        if self.plugin is not None:
+            commands, warnings = check_command_keys(
+                commands_from_plugin(self.plugin), RESERVED_KEYS, self.plugin.name, where="the plugin button's menu"
+            )
+        self.plugin_commands = {command.id: command for command in commands}
+        if commands:
+            self._command_actions.append(self.plugin_menu.addSeparator())
+        for command in commands:
+            # Its key works while the menu is closed too: tested (test_a_commands_key_works_without_opening_the_menu).
+            action = self.plugin_menu.addAction(command.title)
+            self._command_actions.append(action)
+            if command.key:
+                action.setShortcut(QKeySequence(qt_key(command.key)))
+            if command.help:
+                action.setToolTip(command.help)
+                action.setStatusTip(command.help)
+            action.triggered.connect(
+                lambda _checked=False, command_id=command.id: self.start_plugin_command(command_id)
+            )
+        self.plugin_button.setText(f"Plugin: {self.plugin.name}" if self.plugin is not None else "No plugin")
+        return warnings
+
+    def _fill_use_plugin_menu(self) -> None:
+        """The installed plugins (from their entry points: nothing is imported) and "No plugin"; the active one
+        checked."""
+
+        menu = self.use_plugin_menu
+        menu.clear()
+        group = QActionGroup(menu)
+        names = [None, *dict.fromkeys(info.name for info in installed_plugins())]
+        for name in names:
+            action = menu.addAction(name or "No plugin")
+            action.setCheckable(True)
+            action.setChecked(name == self.profile.plugin)
+            group.addAction(action)
+            action.triggered.connect(lambda _checked=False, name=name: self._run("plugin", self.switch_plugin(name)))
+
+    async def switch_plugin(self, name: str | None) -> bool:
+        """Make plugin `name` (an entry-point name; `None` = no plugin) the active one until must-gui stops (the
+        config isn't changed). When it can't be loaded, the current one stays and the error is shown."""
+
+        if name == self.profile.plugin:
+            return True
+        profile = dataclasses.replace(self.profile, plugin=name)
+        plugin, error = await asyncio.to_thread(activate_plugin, profile) if name else (None, None)
+        if error:
+            self._message(error, "warning")
+            return False
+        self.profile, self.plugin = profile, plugin
+        self.catalog.group = None
+        self.catalog.groups = {}
+        old_derived, self.catalog.derived = set(self.catalog.derived), {}
+        if old_derived:
+            # Not MUST's: a reload would ask MUST for them. A fetch running for one is stopped with the rest.
+            self._cancel("plot", "reload")
+            if self.plot_model.remove(old_derived):
+                self.plot_canvas.draw_model()
+        warnings = self._apply_plugin_commands()
+        await self._apply_catalog()
+        if self.info_name is not None and self.info_name not in self.catalog.names():
+            self.info_name = None  # a derived parameter of the previous plugin
+        self._render_info()
+        active = f"Plugin {plugin.name} is" if plugin is not None else "No plugin is"
+        self._message(" · ".join([f"{active} active until must-gui stops.", *warnings]),
+                      "warning" if warnings else "information")
+        return True
+
+    def start_plugin_command(self, command_id: str) -> asyncio.Task:
+        return self._run("plugin-command", self.run_plugin_command(command_id))
+
+    async def run_plugin_command(self, command_id: str) -> None:
+        """Run a plugin command: a plain function on a worker thread, an `async` one on the loop. Errors are shown,
+        and the command stays (as in the TUI)."""
+
+        plugin, command = self.plugin, self.plugin_commands.get(command_id)
+        if plugin is None or command is None:
+            return
+        context = CommandContext(self, plugin.name)
+        try:
+            if inspect.iscoroutinefunction(command.run):
+                await command.run(context)
+            else:
+                result = await asyncio.to_thread(command.run, context)
+                if inspect.isawaitable(result):
+                    await result
+        except Exception as exc:  # a plugin bug must not break must-gui
+            log.error(f"Plugin {plugin.name}: command {command.id} failed: {exc!r}")
+            self._message(f"Plugin {plugin.name}: '{command.title}' failed: {exc}", "warning", logged=True)
+
+    # What `CommandContext` uses of the front-end (see its module docstring).
+
+    @property
+    def selected_parameter(self) -> str | None:
+        """The parameter in the info panel: the list's current one, or the one `select_parameter()` picked."""
+        return self.info_name
+
+    def call_from_thread(self, function: Callable, *args):
+        """Run `function(*args)` on the Qt thread (the event loop's) from a worker thread; returns its result, raises
+        its exception."""
+
+        if self._loop is None:
+            raise RuntimeError("must-gui hasn't started yet")
+
+        async def call():
+            return function(*args)
+
+        return asyncio.run_coroutine_threadsafe(call(), self._loop).result()
+
+    def notify(self, message: str, title: str | None = None, severity: str = "information") -> None:
+        text = f"{title}: {message}" if title else message
+        self._message(text, "information" if severity == "information" else "warning")
+
+    def show_plugin_markdown(self, title: str, markdown: str) -> QDialog:
+        """Show Markdown in a dialog of its own; the main window stays usable."""
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(700, 500)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        browser.setMarkdown(markdown)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.close)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(browser)
+        layout.addWidget(buttons)
+        dialog.finished.connect(lambda _result: self._markdown_dialogs.remove(dialog))
+        self._markdown_dialogs.append(dialog)
+        dialog.show()
+        return dialog
+
+    # --- the window's keys (see WINDOW_KEYS) ------------------------------------------------------------------
+
+    def show_help(self) -> None:
+        """The help (F1), in a window of its own; again F1 brings it to the front."""
+
+        if self._help_dialog is not None and self._help_dialog.isVisible():
+            self._help_dialog.raise_()
+            self._help_dialog.activateWindow()
+            return
+        self._help_dialog = self.show_plugin_markdown("MUST GUI help", help_markdown(self.plugin, self.plugin_commands))
+        self._help_dialog.resize(760, 700)
+
+    def focus_search(self) -> None:
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
+
+    def stop_fetching(self) -> None:
+        self.fetcher.stop_all()
+
+    def select_parameter(self, mib_name: str) -> None:
+        """Pick `mib_name` as in the list: its info and metadata, and its plot. Raises `ValueError` for a name
+        that isn't a parameter."""
+
+        if mib_name not in self.catalog.names():
+            raise ValueError(f"There is no parameter '{mib_name}'.")
+        shown = [row for row, label in enumerate(self.list_model.labels) if self.catalog.name_of(label) == mib_name]
+        if shown:
+            self.list_view.setCurrentIndex(self.list_model.index(shown[0]))  # shows its info
+        else:
+            self.show_parameter_info(mib_name)
+        self._run("plot", self.plot_parameters([mib_name]))
+
+    def select_group(self, name: str | None) -> None:
+        """Select parameter group `name` (`None`: all parameters)."""
+
+        if name is not None and name not in self.catalog.groups:
+            raise ValueError(f"There is no parameter group '{name}'.")
+        self.group_select.setCurrentIndex(max(0, self.group_select.findData(name)) if name is not None else 0)
+
+    def set_time_range_from_plugin(self, time_range: TimeRange) -> None:
+        """Apply `time_range` (from a plugin command) as if typed in the time range fields."""
+
+        time_range = TimeRange(naive_utc(time_range.start), naive_utc(time_range.end))
+        if not time_range.is_valid():
+            raise ValueError(f"The start ({time_range.start}) must be before the end ({time_range.end}).")
+        if time_range != self.time_range:
+            self.set_time_range(time_range)
+
     # --- the list -------------------------------------------------------------------------------------------
 
     async def _search(self) -> None:
@@ -344,14 +657,31 @@ class MainWindow(QMainWindow):
             try:
                 indices = await asyncio.to_thread(match_options, text, fields, mode)
             except re.error as exc:
-                if generation == self._search_generation:
-                    self.match_label.setText(f"Invalid regex: {exc}")
+                if generation == self._search_generation:  # e.g. half-typed: the list stays as it was
+                    self._show_matches(f"Invalid regex: {exc}", error=True)
                 return
         if generation != self._search_generation or fields is not self.catalog.search_fields:
             return  # a newer search, or the list changed meanwhile
         self.list_model.set_labels([labels[index] for index in indices])
         total = len(labels)
-        self.match_label.setText(f"{len(indices):,} of {total:,}" if text else f"{total:,} parameters")
+        if not text:
+            self._show_matches(f"{total:,} parameters")
+        elif self.regex_box.isChecked():
+            self._show_matches(f"{len(indices):,} of {total:,}")
+        else:  # fuzzy matching ranks: there are (nearly) always MAX_FUZZY_MATCHES, the count says little
+            self._show_matches(f"best {len(indices):,} of {total:,} (fuzzy)")
+
+    def _show_matches(self, text: str, error: bool = False) -> None:
+        self.match_label.setText(text)
+        self.match_label.setStyleSheet("QLabel { color: #c0392b; }" if error else "")
+
+    def _show_search_mode(self) -> None:
+        """Say in the search field which kind of search it does."""
+
+        if self.regex_box.isChecked():
+            self.search_edit.setPlaceholderText("Search parameters: regular expression…")
+        else:
+            self.search_edit.setPlaceholderText(f"Search parameters: fuzzy, best {MAX_FUZZY_MATCHES} first…")
 
     def _update_group_select(self) -> None:
         sizes = self.catalog.group_sizes()
@@ -670,13 +1000,20 @@ class MainWindow(QMainWindow):
         An exception is logged and shown, never lost.
         """
 
-        if exclusive and (running := self._tasks.get(name)) is not None and not running.done():
-            running.cancel()
-        task = asyncio.get_event_loop().create_task(coroutine)
+        if exclusive:
+            self._cancel(name)
+        task = asyncio.get_event_loop().create_task(coroutine, name=name)
         self._tasks[name] = task
         self._background.add(task)
         task.add_done_callback(self._task_done)
         return task
+
+    def _cancel(self, *names: str) -> None:
+        """Cancel every running task of these names."""
+
+        for task in list(self._background):
+            if task.get_name() in names and not task.done():
+                task.cancel()
 
     def _task_done(self, task: asyncio.Task) -> None:
         self._background.discard(task)

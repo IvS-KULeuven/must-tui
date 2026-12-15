@@ -8,12 +8,16 @@ from collections.abc import Callable
 import matplotlib.dates as mdates
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import QSize, QTimer, Signal
+from PySide6.QtGui import QFontInfo
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from must_tui.datetimes import TimeRange
 from must_tui.plot_model import PlotModel
 from must_tui.plotting import legend_label
+
+TITLE_SCALE = 1.15
+"""The plot title's size relative to the window's text."""
 
 VIEW_CHANGE_DEBOUNCE_MS = 300
 """Milliseconds after the last pan/zoom with the toolbar before `view_changed` is emitted."""
@@ -37,7 +41,15 @@ class PlotCanvas(QWidget):
         self.figure = Figure(layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        # Matplotlib's icons are 24 px, in a 39 px toolbar: far bigger and bolder than the rest of the window. As high
+        # as the text, the buttons are as high as the other buttons (and the lines as thin as the text's).
+        icon = self.fontMetrics().height()
+        self.toolbar.setIconSize(QSize(icon, icon))
+        self.toolbar.setStyleSheet("QToolBar { spacing: 2px; padding: 0px; border: 0px; }")
         self.axes = self.figure.add_subplot()
+        self.text_points = self._window_text_points()
+        """The size of the window's text in Matplotlib points: for the ticks, labels and legend (Matplotlib's own
+        10 pt at 100 dpi was 14 px, the window's text 12 px)."""
         self._drawing = False
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
@@ -61,15 +73,19 @@ class PlotCanvas(QWidget):
                 style = {"linestyle": "none", "marker": "."} if self.points_only else {"linewidth": 1}
                 label = legend_label(series.name, self._description(series.name))
                 axes.plot(series.timestamps, series.values, label=label, **style)
-            axes.set_title(self.model.title())
+            size = self.text_points
+            axes.set_title(self.model.title(), fontsize=size * TITLE_SCALE)
             if self.model.series:
-                axes.legend(loc="upper left", fontsize="small")
+                axes.legend(loc="upper left", fontsize=size)
             if self.model.xlimits is not None:
                 axes.set_xlim(*self.model.xlimits)
             if self.model.ylimits is not None:
                 axes.set_ylim(*self.model.ylimits)
             axes.xaxis.set_major_formatter(mdates.ConciseDateFormatter(axes.xaxis.get_major_locator()))
-            axes.set_xlabel("UTC")
+            axes.set_xlabel("UTC", fontsize=size)
+            axes.tick_params(labelsize=size)
+            axes.xaxis.get_offset_text().set_fontsize(size)  # the date under the axis (ConciseDateFormatter)
+            axes.yaxis.get_offset_text().set_fontsize(size)
             axes.grid(True, alpha=0.3)
         finally:
             self._drawing = False
@@ -77,6 +93,17 @@ class PlotCanvas(QWidget):
         axes.callbacks.connect("xlim_changed", self._xlim_changed)
         self.toolbar.update()  # the toolbar's home view is what was just drawn
         self.canvas.draw_idle()
+
+    def _window_text_points(self) -> float:
+        """The window's font size (Qt, in logical pixels) as Matplotlib points at the figure's dpi.
+
+        The figure's original dpi: on a HiDPI screen Matplotlib's Qt canvas multiplies the figure's dpi by the
+        device pixel ratio, and Qt's logical pixels are scaled the same way.
+        """
+
+        pixels = QFontInfo(self.font()).pixelSize()
+        dpi = getattr(self.figure, "_original_dpi", None) or self.figure.dpi
+        return pixels * 72 / dpi
 
     def shown_range(self) -> TimeRange:
         """The time range on the x-axis now (naive UTC, whole seconds)."""

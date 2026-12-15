@@ -49,7 +49,6 @@ from must_tui.plugin_context import CommandContext
 from must_tui.series import (
     DerivedParameter,
     FetchResult,
-    derived_parameter_info,
     derived_parameter_metadata,
     derived_parameters_from_plugin,
     fetch_derived,
@@ -63,6 +62,7 @@ from must_tui.plugins import (
     installed_plugins,
     parameter_groups_from_plugin,
 )
+from must_tui.catalog import ParameterCatalog
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
 from must_tui.datetimes import TimeRange, format_datetime, utc_timestamp
@@ -811,6 +811,116 @@ class MUSTApp(App[None]):
     plot_maximized: var[bool] = var(False)
     """Whether the plot area (plot + its controls) is maximized, hiding the rest of the main screen."""
 
+    # --- the catalog's state under the names the app (and its tests, and older code) used before it moved ----------
+
+    @property
+    def pars_catalog(self) -> dict[str, dict]:
+        """MUST's parameters (`catalog.parameters`)."""
+        return self.catalog.parameters
+
+    @pars_catalog.setter
+    def pars_catalog(self, value: dict[str, dict]) -> None:
+        self.catalog.parameters = value
+
+    @property
+    def pars_info(self) -> dict:
+        """The MIB's PCF (`catalog.mib`)."""
+        return self.catalog.mib
+
+    @pars_info.setter
+    def pars_info(self, value: dict) -> None:
+        self.catalog.mib = value
+
+    @property
+    def derived(self) -> dict[str, DerivedParameter]:
+        """The plugin's derived parameters (`catalog.derived`)."""
+        return self.catalog.derived
+
+    @derived.setter
+    def derived(self, value: dict[str, DerivedParameter]) -> None:
+        self.catalog.derived = value
+
+    @property
+    def pars_mapping(self) -> dict[str, str]:
+        """Label → MIB name (`catalog.label_to_name`)."""
+        return self.catalog.label_to_name
+
+    @pars_mapping.setter
+    def pars_mapping(self, value: dict[str, str]) -> None:
+        self.catalog.label_to_name = value
+
+    @property
+    def pars_descriptions(self) -> dict[str, str]:
+        """MIB name → label description (`catalog.descriptions`)."""
+        return self.catalog.descriptions
+
+    @pars_descriptions.setter
+    def pars_descriptions(self, value: dict[str, str]) -> None:
+        self.catalog.descriptions = value
+
+    @property
+    def all_options(self) -> list[str]:
+        """Every parameter's label (`catalog.all_labels`)."""
+        return self.catalog.all_labels
+
+    @all_options.setter
+    def all_options(self, value: list[str]) -> None:
+        self.catalog.all_labels = value
+
+    @property
+    def all_search_fields(self) -> list[SearchFields]:
+        """`catalog.all_search_fields`."""
+        return self.catalog.all_search_fields
+
+    @all_search_fields.setter
+    def all_search_fields(self, value: list[SearchFields]) -> None:
+        self.catalog.all_search_fields = value
+
+    @property
+    def parameter_groups(self) -> dict[str, frozenset[str]]:
+        """The plugin's groups (`catalog.groups`)."""
+        return self.catalog.groups
+
+    @parameter_groups.setter
+    def parameter_groups(self, value: dict[str, frozenset[str]]) -> None:
+        self.catalog.groups = value
+
+    @property
+    def group(self) -> str | None:
+        """The selected group (`catalog.group`)."""
+        return self.catalog.group
+
+    @group.setter
+    def group(self, value: str | None) -> None:
+        self.catalog.group = value
+
+    @property
+    def options(self) -> list[str]:
+        """The labels in the parameter list: the selected group's (`catalog.labels`)."""
+        return self.catalog.labels
+
+    @options.setter
+    def options(self, value: list[str]) -> None:
+        self.catalog.labels = value
+
+    @property
+    def search_fields(self) -> list[SearchFields]:
+        """`catalog.search_fields`."""
+        return self.catalog.search_fields
+
+    @search_fields.setter
+    def search_fields(self, value: list[SearchFields]) -> None:
+        self.catalog.search_fields = value
+
+    @property
+    def marked(self) -> dict[str, None]:
+        """The marked parameters, in marking order (`catalog.marked`)."""
+        return self.catalog.marked
+
+    @marked.setter
+    def marked(self, value: dict[str, None]) -> None:
+        self.catalog.marked = value
+
     def __init__(
         self,
         config_file: Path | None = None,
@@ -841,7 +951,8 @@ class MUSTApp(App[None]):
         self.offline_mode = False
         self.must_ctx: MustContext = MustContext()
         self.pars: dict[str, dict] = {}
-        self.pars_info: dict = {}
+        self.catalog = ParameterCatalog()
+        """The parameters offered: MUST's catalog, described by the MIB, plus derived ones; groups and marks."""
         self.mib: MibLoadResult = MibLoadResult()
         """The loaded MIB and where it came from; `pars_info` is its PCF."""
         self.plugin: LoadedPlugin | None = None
@@ -863,34 +974,15 @@ class MUSTApp(App[None]):
         derived parameter: one holding a slot while its inputs wait for one could deadlock). Per app, not per
         module: it binds to the event loop it is first used in."""
         self.selected_parameter: str | None = None
-        self.derived: dict[str, DerivedParameter] = {}
-        """The plugin's derived parameters by name (not in `pars_catalog`: that's MUST's, and shared with the REPL)."""
         """The MIB name of the parameter last picked (in the list, or by a plugin command)."""
-        self.pars_catalog: dict = {}
-        self.pars_mapping: dict = {}
-        self.pars_descriptions: dict[str, str] = {}
-        self.all_options: list[str] = []
-        """Every parameter's label, sorted; `options` is the part of it in the selected `group`."""
-        self.all_search_fields: list[SearchFields] = []
-        """`search_fields` for `all_options`."""
-        self.parameter_groups: dict[str, frozenset[str]] = {}
-        """Group name → MIB names, from the plugin's `parameter_groups` hook (in its order); empty without groups."""
-        self.group: str | None = None
-        """The selected parameter group; `None` = all parameters."""
-        self.options: list[str] = sorted(self.pars_mapping.keys())
-        """The labels in the parameter list: those of the selected group, or all. Search and jump work on these."""
-        self.search_fields: list[SearchFields] = []
         self.jump = False
         self._jump_window_start: int | None = None
-        self._current_matches: list[str] = self.options
-        self.marked: dict[str, None] = {}
-        """The marked parameters' MIB names, in the order they were marked (a dict as an ordered set). Space in the
-        parameter list marks/unmarks; Ctrl+Y plots them. Marks stay when the search or group changes."""
+        self._current_matches: list[str] = self.catalog.labels
         self._search_generation: int = 0
         self.fuzz = False
         self.markers = cycle(self.MARKERS.keys())
         self.plot_widget: TimeRangePlotter = TimeRangePlotter(self.must_ctx)
-        self.matplotlib_plotter = MatplotlibPlotter(describe=self._legend_description)
+        self.matplotlib_plotter = MatplotlibPlotter(describe=self.catalog.mib_description)
         self.plot_backend = "textual"
         self._latest_recent_from_navigation = False
         """Whether the first of `recent_time_ranges` was added by pan/zoom (see `_remember_time_range()`)."""
@@ -940,7 +1032,7 @@ class MUSTApp(App[None]):
         self._set_loading_status("Loading MIB parameter info…")
         # A stale cached copy is used as is, and refreshed in the background once the main screen shows.
         self._apply_mib(await load_mib_async(self.profile, allow_stale=True))
-        log.info(f"MIB for mission {self.profile.name}: {len(self.pars_info)} PCF entries ({self.mib.origin}).")
+        log.info(f"MIB for mission {self.profile.name}: {len(self.catalog.mib)} PCF entries ({self.mib.origin}).")
 
         self._set_loading_status("Loading parameter catalog…")
         if self.offline_mode:
@@ -1004,7 +1096,7 @@ class MUSTApp(App[None]):
                 with contextlib.suppress(WorkerCancelled, WorkerFailed):
                     await worker.wait()
 
-        names, unmatched = await asyncio.to_thread(self.match_parameter_names, plot.patterns)
+        names, unmatched = await asyncio.to_thread(self.catalog.match_names, plot.patterns)
         controls = self._get_main_controls()
         if controls is not None:
             controls[0].value = "|".join(plot.patterns)  # the search box: the list shows the matches
@@ -1018,29 +1110,13 @@ class MUSTApp(App[None]):
         if names:
             self.plot_parameters(names)
 
-    def match_parameter_names(self, patterns: tuple[str, ...]) -> tuple[list[str], list[str]]:
-        """The parameters (MIB names, in pattern then list order, no repeats) that the regex `patterns` match, as
-        the search box matches, and the patterns that match nothing. Pure on the catalog: can run on a thread."""
-
-        names: dict[str, None] = {}
-        unmatched = []
-        options, fields, mapping = self.all_options, self.all_search_fields, self.pars_mapping
-        for pattern in patterns:
-            indices = match_options(pattern, fields, "regex")
-            if not indices:
-                unmatched.append(pattern)
-            for index in indices:
-                if options[index] in mapping:
-                    names[mapping[options[index]]] = None
-        return list(names), unmatched
-
     def _apply_mib(self, result: MibLoadResult) -> None:
         """Use `result` as the MIB: for the parameter info panel, and the descriptions in the parameter list."""
 
         self.mib = result
-        self.pars_info = result.pcf
-        if self.pars_catalog:
-            self._apply_parameter_catalog(self.pars_catalog)  # the labels use PCF descriptions; updates status bar
+        self.catalog.mib = result.pcf
+        if self.catalog.parameters:
+            self._apply_parameter_catalog(self.catalog.parameters)  # the labels use PCF descriptions; updates status bar
         else:
             self._update_status_bar()
 
@@ -1053,7 +1129,7 @@ class MUSTApp(App[None]):
         result = await load_mib_async(self.profile, force_refresh=force_refresh)
         if result.warning:
             self.notify(result.warning, title="MIB", severity="warning")
-        if result.pcf or not self.pars_info:  # never replace a loaded MIB by none
+        if result.pcf or not self.catalog.mib:  # never replace a loaded MIB by none
             self._apply_mib(result)
         if force_refresh and not result.warning:
             self.notify(f"MIB reloaded: {len(result.pcf):,} PCF entries ({result.origin}).", title="MIB")
@@ -1084,9 +1160,9 @@ class MUSTApp(App[None]):
     def _parameter_count_label(self) -> str:
         """`"70,000 parameters"`, or `"753 of 70,000 parameters in <group>"` with a group selected."""
 
-        if self.group is None:
-            return f"{len(self.options):,} parameters"
-        return f"{len(self.options):,} of {len(self.all_options):,} parameters in {self.group}"
+        if self.catalog.group is None:
+            return f"{len(self.catalog.labels):,} parameters"
+        return f"{len(self.catalog.labels):,} of {len(self.catalog.all_labels):,} parameters in {self.catalog.group}"
 
     def _plugin_label(self) -> str:
         """`" · plugin: <name>"` for a loaded plugin, `"... (not loaded)"` for one that failed, else empty."""
@@ -1123,7 +1199,7 @@ class MUSTApp(App[None]):
     def _apply_parameter_catalog(self, catalog: dict[str, dict[str, str]]) -> None:
         """Use `catalog` (MUST's parameters): rebuild the list, and ask the plugin for its groups and derived ones."""
 
-        self.pars_catalog = catalog
+        self.catalog.parameters = catalog
         self._build_options()
         if self.plugin is not None and self.plugin.has_hook("parameter_groups"):
             self.update_parameter_groups()
@@ -1133,66 +1209,28 @@ class MUSTApp(App[None]):
     def _build_options(self) -> None:
         """Build the parameter list's labels (MUST's parameters and the derived ones) and refill the list."""
 
-        catalog = self.pars_catalog
-        self.pars_mapping = {}
-        self.pars_descriptions = {}
         plugin = self.plugin if self.plugin is not None and self.plugin.has_hook("parameter_description") else None
-
-        for mib_name, metadata in sorted(catalog.items()):
-            must_description = (metadata.get("description") or "").strip()
-            mib_info = self.pars_info.get(mib_name, {}) if isinstance(self.pars_info, dict) else {}
-            pcf_description = str(mib_info.get("description", "")).strip()
-            pcf_description_2 = str(mib_info.get("description_2", "")).strip()
-
-            # Prefer MUST description unless it is empty or just repeats the name.
-            description = must_description
-            if not description or description.casefold() == mib_name.casefold():
-                description = pcf_description or pcf_description_2
-            if plugin is not None:
-                plugin_description = plugin.call("parameter_description", mib_name, metadata, mib_info)
-                if isinstance(plugin_description, str) and plugin_description.strip():
-                    description = plugin_description.strip()
-            if not description:
-                description = "no description"
-            self.pars_descriptions[mib_name] = description
-
-            label = f"{mib_name} [{description}]"
-            if label in self.pars_mapping and self.pars_mapping[label] != mib_name:
-                label = f"{label} ({mib_name})"
-            self.pars_mapping[label] = mib_name
-
-        for name, parameter in self.derived.items():
-            description = f"derived: {parameter.description}"
-            self.pars_descriptions[name] = description
-            self.pars_mapping[f"{name} [{description}]"] = name
-
-        self.all_options = sorted(self.pars_mapping.keys())
-        known = set(self.pars_mapping.values())
-        self.marked = {name: None for name in self.marked if name in known}  # e.g. a previous plugin's derived ones
+        describe = (lambda *args: plugin.call("parameter_description", *args)) if plugin is not None else None
+        self.catalog.rebuild(describe)
         self._update_marked_title()
-        self.all_search_fields = [self._option_search_fields(opt) for opt in self.all_options]
-        self._apply_group_filter()
+        self._refresh_parameter_list()
 
     def _apply_group_filter(self) -> None:
-        """Set `options`/`search_fields` to the selected group's part of all parameters, and refill the list."""
+        """Offer the selected group's part of all parameters, and refill the list."""
 
-        members = self.parameter_groups.get(self.group) if self.group is not None else None
-        if members is None:
-            self.options = self.all_options
-            self.search_fields = self.all_search_fields
-        else:
-            indices = [
-                index for index, label in enumerate(self.all_options) if self.pars_mapping.get(label) in members
-            ]
-            self.options = [self.all_options[index] for index in indices]
-            self.search_fields = [self.all_search_fields[index] for index in indices]
+        self.catalog.apply_group_filter()
+        self._refresh_parameter_list()
+
+    def _refresh_parameter_list(self) -> None:
+        """Show `options` (the catalog's labels) in the list again, searched by the search text; status bar."""
+
         self._jump_window_start = None
-        self._current_matches = self.options
+        self._current_matches = self.catalog.labels
         controls = self._get_main_controls()
         if controls is not None:
             search_input, option_list = controls
             if search_input.value == "":
-                option_list.set_options(self._list_options(self.visible_options(self.options)))
+                option_list.set_options(self._list_options(self.visible_options(self.catalog.labels)))
             else:
                 self.update_search()
         self._update_status_bar()
@@ -1203,9 +1241,9 @@ class MUSTApp(App[None]):
 
         if self.plugin is None:
             return
-        plugin, catalog, mib = self.plugin, self.pars_catalog, self.pars_info
+        plugin, catalog, mib = self.plugin, self.catalog.parameters, self.catalog.mib
         groups = await asyncio.to_thread(parameter_groups_from_plugin, plugin, catalog, mib)
-        if plugin is not self.plugin or catalog is not self.pars_catalog or mib is not self.pars_info:
+        if plugin is not self.plugin or catalog is not self.catalog.parameters or mib is not self.catalog.mib:
             return  # the plugin, catalog or MIB changed meanwhile: a newer run of this worker (if any) follows
         self._set_parameter_groups(groups)
 
@@ -1213,13 +1251,13 @@ class MUSTApp(App[None]):
     async def update_derived_parameters(self) -> None:
         """Ask the plugin for its derived parameters (on a thread), then add them to the parameter list."""
 
-        plugin, catalog, mib = self.plugin, self.pars_catalog, self.pars_info
+        plugin, catalog, mib = self.plugin, self.catalog.parameters, self.catalog.mib
         if plugin is None:
             return
         derived, problems = await asyncio.to_thread(derived_parameters_from_plugin, plugin, catalog, mib)
-        if plugin is not self.plugin or catalog is not self.pars_catalog or mib is not self.pars_info:
+        if plugin is not self.plugin or catalog is not self.catalog.parameters or mib is not self.catalog.mib:
             return  # changed meanwhile: a newer run of this worker (if any) follows
-        self.derived = derived
+        self.catalog.derived = derived
         self._build_options()
         self._update_group_select()  # a group's count includes its derived parameters
         if problems:
@@ -1230,10 +1268,9 @@ class MUSTApp(App[None]):
     def _set_parameter_groups(self, groups: dict[str, frozenset[str]]) -> None:
         """Use `groups` (name → MIB names): update the selector, and keep the selected group if it still exists."""
 
-        self.parameter_groups = groups
-        if self.group is not None and self.group not in groups:
-            self.notify(f"Parameter group '{self.group}' no longer exists: showing all parameters.", title="Groups")
-            self.group = None
+        gone = self.catalog.set_groups(groups)
+        if gone is not None:
+            self.notify(f"Parameter group '{gone}' no longer exists: showing all parameters.", title="Groups")
         self._update_group_select()
         self._apply_group_filter()
 
@@ -1253,23 +1290,20 @@ class MUSTApp(App[None]):
                 return
             if not select.is_mounted:
                 return
-        catalog_names = set(self.pars_catalog) | set(self.derived)
-        select.display = bool(self.parameter_groups)
-        options = [
-            (f"{name} ({len(members & catalog_names):,})", name) for name, members in self.parameter_groups.items()
-        ]
+        select.display = bool(self.catalog.groups)
+        options = [(f"{name} ({size:,})", name) for name, size in self.catalog.group_sizes()]
         select.set_options(options)
         if options:
             select.styles.width = group_select_width((label for label, _ in options), GROUP_SELECT_PROMPT)
-        if self.group is not None:
-            select.value = self.group
+        if self.catalog.group is not None:
+            select.value = self.catalog.group
 
     @on(Select.Changed, "#parameter-group")
     def select_parameter_group(self, event: Select.Changed) -> None:
         group = event.value if isinstance(event.value, str) else None
-        if group == self.group:
+        if group == self.catalog.group:
             return
-        self.group = group
+        self.catalog.group = group
         self._apply_group_filter()
 
     @staticmethod
@@ -1290,9 +1324,9 @@ class MUSTApp(App[None]):
         """The parameter list's entries for `items` (labels, or the "show all" hint): a marked parameter becomes an
         `Option` with the mark before its label and the label as id; the others stay plain labels (cheap)."""
 
-        if not self.marked:
+        if not self.catalog.marked:
             return items
-        marked, mapping = self.marked, self.pars_mapping
+        marked, mapping = self.catalog.marked, self.catalog.label_to_name
         return [
             Option(MARK_PREFIX + item, id=item) if isinstance(item, str) and mapping.get(item) in marked else item
             for item in items
@@ -1319,15 +1353,10 @@ class MUSTApp(App[None]):
             return
         option = option_list.get_option_at_index(index)
         label = self._option_label(option)
-        name = self.pars_mapping.get(label)
+        name = self.catalog.label_to_name.get(label)
         if option.id == SHOW_ALL_MATCHES_ID or name is None:
             return
-        if name in self.marked:
-            del self.marked[name]
-            prompt = label
-        else:
-            self.marked[name] = None
-            prompt = MARK_PREFIX + label
+        prompt = MARK_PREFIX + label if self.catalog.toggle_mark(name) else label
         option_list.replace_option_prompt_at_index(index, prompt)  # not set_options(): ~3 s for 70k entries
         if index + 1 < option_list.option_count:
             option_list.highlighted = index + 1
@@ -1339,7 +1368,7 @@ class MUSTApp(App[None]):
             if controls is None:
                 return
             option_list = controls[1]
-        option_list.border_title = f"{len(self.marked)} marked" if self.marked else None
+        option_list.border_title = f"{len(self.catalog.marked)} marked" if self.catalog.marked else None
 
     def mark_shown(self, mark: bool) -> None:
         """Mark (`a`) or unmark (`c`) every parameter in the list shown now; marks of other parameters stay."""
@@ -1352,37 +1381,32 @@ class MUSTApp(App[None]):
         for index in range(option_list.option_count):
             option = option_list.get_option_at_index(index)
             label = self._option_label(option)
-            name = self.pars_mapping.get(label)
-            if option.id == SHOW_ALL_MATCHES_ID or name is None or (name in self.marked) == mark:
+            name = self.catalog.label_to_name.get(label)
+            if option.id == SHOW_ALL_MATCHES_ID or name is None or not self.catalog.set_mark(name, mark):
                 continue
-            if mark:
-                self.marked[name] = None
-            else:
-                del self.marked[name]
             option_list.replace_option_prompt_at_index(index, MARK_PREFIX + label if mark else label)
             changed += 1
         self._update_marked_title(option_list)
         verb = "Marked" if mark else "Unmarked"
-        self.notify(f"{verb} {changed} parameter(s) in the list; {len(self.marked)} marked in all.", title="Marks")
+        self.notify(f"{verb} {changed} parameter(s) in the list; {len(self.catalog.marked)} marked in all.", title="Marks")
 
     def action_plot_marked(self) -> None:
         """Plot the marked parameters (in the order they were marked). The marks stay."""
 
         if not self._main_screen_active():
             return
-        if not self.marked:
+        if not self.catalog.marked:
             self.notify("No parameters are marked: Space in the parameter list marks one.", title="Plot")
             return
-        self.plot_parameters(list(self.marked))
+        self.plot_parameters(list(self.catalog.marked))
 
     def action_clear_marks(self) -> None:
         """Unmark every marked parameter, also those not in the list shown now."""
 
-        if not self.marked:
+        if not self.catalog.marked:
             self.notify("No parameters are marked.", title="Marks")
             return
-        count = len(self.marked)
-        self.marked = {}
+        count = self.catalog.clear_marks()
         self.notify(f"Cleared {count} mark(s).", title="Marks")
         controls = self._get_main_controls()
         if controls is None:
@@ -1421,11 +1445,7 @@ class MUSTApp(App[None]):
     def _option_search_fields(self, option_label: str) -> SearchFields:
         """Return label, MIB name, the label's bracketed description, and PCF description_2 for searching."""
 
-        mib_name = self.pars_mapping.get(option_label, "")
-        mib_info = self.pars_info.get(mib_name, {}) if isinstance(self.pars_info, dict) else {}
-        description = self.pars_descriptions.get(mib_name, "")
-        description_2 = str(mib_info.get("description_2", ""))
-        return option_label, mib_name, description, description_2
+        return self.catalog.search_fields_for(option_label)
 
     async def refresh_parameter_catalog(self, force_refresh: bool = False) -> None:
         if not self.must_ctx.authenticated:
@@ -1816,7 +1836,7 @@ class MUSTApp(App[None]):
         `on_progress` gets a short text after each page, e.g. "15,000 samples" or "input 2/3 ABC: 5,000 samples".
         """
 
-        parameter = self.derived.get(par_name)
+        parameter = self.catalog.derived.get(par_name)
         if parameter is None:
             return await self._fetch_must_data(
                 par_name, time_range, stop, (lambda count: on_progress(f"{count:,} samples")) if on_progress else None
@@ -1977,7 +1997,7 @@ class MUSTApp(App[None]):
         if option_list.loading:  # the search hasn't finished: _current_matches is still the previous result
             self.notify("The search is still running: try again once the list is updated.", title="Plot")
             return
-        mapping = self.pars_mapping
+        mapping = self.catalog.label_to_name
         names = list(dict.fromkeys(mapping[label] for label in self._current_matches if label in mapping))
         if not names:
             self.notify("No parameters in the list to plot.", title="Plot", severity="warning")
@@ -2236,9 +2256,9 @@ class MUSTApp(App[None]):
             return False
         self.profile = profile
         self.plugin, self._plugin_error = plugin, None
-        self.group = None
-        self.parameter_groups = {}
-        old_derived, self.derived = set(self.derived), {}
+        self.catalog.group = None
+        self.catalog.groups = {}
+        old_derived, self.catalog.derived = set(self.catalog.derived), {}
         if old_derived:
             # Not MUST's: a reload would ask MUST for them. A fetch running for one is stopped with the rest.
             self.workers.cancel_group(self, "plot")
@@ -2249,7 +2269,7 @@ class MUSTApp(App[None]):
                 self.notify(f"Removed from the plot (derived by the previous plugin): {', '.join(removed)}.",
                             title="Plugin")
         self._update_group_select()
-        self._apply_parameter_catalog(self.pars_catalog)  # descriptions, groups, derived, status bar
+        self._apply_parameter_catalog(self.catalog.parameters)  # descriptions, groups, derived, status bar
         warnings = self._apply_plugin_commands()
         active = f"Plugin {plugin.name} is" if plugin is not None else "No plugin is"
         self.notify(f"{active} active until must-tui stops.", title="Plugin")
@@ -2392,11 +2412,11 @@ class MUSTApp(App[None]):
         """Select parameter group `name` (`None`: all parameters) in the selector and the list."""
 
         self._require_main_screen()
-        if name is not None and name not in self.parameter_groups:
+        if name is not None and name not in self.catalog.groups:
             raise ValueError(f"There is no parameter group '{name}'.")
-        if name == self.group:
+        if name == self.catalog.group:
             return
-        self.group = name
+        self.catalog.group = name
         self._update_group_select()  # sets the selector's value (or clears it)
         self._apply_group_filter()
 
@@ -2469,14 +2489,14 @@ class MUSTApp(App[None]):
 
         log.debug(f"{event.option=}")
         par_name = self._option_label(event.option)
-        mib_name = self.pars_mapping.get(par_name)
+        mib_name = self.catalog.label_to_name.get(par_name)
         log.debug(f"{par_name=}, {mib_name=}")
         try:
             parameter_info = self.screen.query_one(ParameterInfo)
         except NoMatches:
             return
 
-        if mib_name and (mib_name in self.pars_info or mib_name in self.derived):
+        if mib_name and (mib_name in self.catalog.mib or mib_name in self.catalog.derived):
             await parameter_info.update_info(mib_name, self._parameter_info(mib_name))
         else:
             fallback_name = mib_name if isinstance(mib_name, str) and mib_name else str(par_name)
@@ -2489,7 +2509,7 @@ class MUSTApp(App[None]):
 
         log.debug(f"{event.option=}")
         par_name = self._option_label(event.option)
-        mib_name = self.pars_mapping.get(par_name)
+        mib_name = self.catalog.label_to_name.get(par_name)
         log.debug(f"{par_name=}, {mib_name=}")
         if mib_name:
             self.selected_parameter = mib_name
@@ -2504,8 +2524,8 @@ class MUSTApp(App[None]):
         """
 
         try:
-            if mib_name in self.derived:
-                metadata = [derived_parameter_metadata(self.derived[mib_name])]
+            if mib_name in self.catalog.derived:
+                metadata = [derived_parameter_metadata(self.catalog.derived[mib_name])]
             else:
                 metadata = await get_parameter_metadata(self.must_ctx, mib_name)
             try:
@@ -2517,17 +2537,10 @@ class MUSTApp(App[None]):
             log.error(f"Loading metadata for parameter {mib_name} failed: {exc!r}")
         self.post_message(ParameterSelected(mib_name))
 
-    def _legend_description(self, name: str) -> str:
-        """The MIB description (PCF_DESCR) of a plotted parameter, for the Matplotlib legend; "" when unknown."""
-
-        return str(self._parameter_info(name).get("description", "") or "")
-
     def _parameter_info(self, name: str) -> dict:
         """The fields for the parameter info panel: the PCF's, or a derived parameter's own."""
 
-        if name in self.derived:
-            return derived_parameter_info(self.derived[name])
-        return self.pars_info.get(name, {})
+        return self.catalog.parameter_info(name)
 
     def _search_mode(self) -> str:
         return "jump" if self.jump else "fuzzy" if self.fuzz else "regex"
@@ -2548,8 +2561,8 @@ class MUSTApp(App[None]):
         if search_input.value == "":
             option_list.loading = False
             if not self.jump:
-                self._current_matches = self.options
-                option_list.set_options(self._list_options(self.visible_options(self.options)))
+                self._current_matches = self.catalog.labels
+                option_list.set_options(self._list_options(self.visible_options(self.catalog.labels)))
             return
 
         option_list.loading = True
@@ -2583,9 +2596,9 @@ class MUSTApp(App[None]):
                     controls[1].loading = False
 
     async def _search_options(self, search: str, mode: str) -> None:
-        options = self.options
+        options = self.catalog.labels
         try:
-            indices = await asyncio.to_thread(match_options, search, self.search_fields, mode)
+            indices = await asyncio.to_thread(match_options, search, self.catalog.search_fields, mode)
         except re.error as exc:
             log.error(f"Invalid regex pattern: {exc}")
             return
@@ -2594,7 +2607,7 @@ class MUSTApp(App[None]):
         if controls is None:
             return
         search_input, option_list = controls
-        if search_input.value != search or self._search_mode() != mode or self.options is not options:
+        if search_input.value != search or self._search_mode() != mode or self.catalog.labels is not options:
             return
 
         if mode == "jump":
@@ -2613,10 +2626,10 @@ class MUSTApp(App[None]):
         if not (
             start is not None
             and 0 <= idx - start < option_list.option_count
-            and self._option_label(option_list.get_option_at_index(idx - start)) == self.options[idx]
+            and self._option_label(option_list.get_option_at_index(idx - start)) == self.catalog.labels[idx]
         ):
-            start = max(0, min(idx - MAX_VISIBLE_OPTIONS // 2, len(self.options) - MAX_VISIBLE_OPTIONS))
-            option_list.set_options(self._list_options(self.options[start : start + MAX_VISIBLE_OPTIONS]))
+            start = max(0, min(idx - MAX_VISIBLE_OPTIONS // 2, len(self.catalog.labels) - MAX_VISIBLE_OPTIONS))
+            option_list.set_options(self._list_options(self.catalog.labels[start : start + MAX_VISIBLE_OPTIONS]))
             self._jump_window_start = start
         option_list.highlighted = idx - start
 

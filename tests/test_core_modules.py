@@ -8,6 +8,7 @@ import aiohttp
 import pytest
 
 UI_FREE_MODULES = [
+    "catalog",
     "config_init",
     "datetimes",
     "generic_plugin",

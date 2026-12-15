@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, cast
 
 from egse.env import bool_env
+from rich.cells import cell_len
 from textual import log, on, work
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
@@ -801,6 +802,25 @@ class ParameterGroupSelect(Select[str]):
         cast(Any, self.app)._update_group_select(self)
 
 
+GROUP_SELECT_PROMPT = "All parameters"
+"""The group selector's choice for no group."""
+
+GROUP_SELECT_MAX_WIDTH = 50
+"""The widest the parameter group selector gets (columns); longer group names wrap in its dropdown."""
+
+GROUP_SELECT_CHROME = 8
+"""Columns of the group selector around an option's text: border, padding and the dropdown's scrollbar (measured:
+with fewer, a label as wide as the rest wraps to two lines)."""
+
+
+def group_select_width(labels: Iterable[str], prompt: str = "") -> int:
+    """The width of the group selector that shows the widest of `labels` (and `prompt`) on one line, at most
+    `GROUP_SELECT_MAX_WIDTH`."""
+
+    widest = max((cell_len(text) for text in (prompt, *labels)), default=0)
+    return min(GROUP_SELECT_MAX_WIDTH, widest + GROUP_SELECT_CHROME)
+
+
 MARK_PREFIX = "✓ "
 """Shown before a marked parameter in the parameter list (see `MUSTApp.marked`)."""
 
@@ -845,7 +865,7 @@ class MainScreen(Screen[None]):
             yield Input(placeholder="Search for a match...", id="input-search")
             yield Checkbox(label="Regex", value=True, id="regex-checkbox")
             group_select = ParameterGroupSelect(
-                [], prompt="All parameters", id="parameter-group", tooltip="Show only the parameters of a group."
+                [], prompt=GROUP_SELECT_PROMPT, id="parameter-group", tooltip="Show only the parameters of a group."
             )
             group_select.display = False  # until a plugin provides groups
             yield group_select
@@ -1369,9 +1389,12 @@ class MUSTApp(App[None]):
                 return
         catalog_names = set(self.pars_catalog) | set(self.derived)
         select.display = bool(self.parameter_groups)
-        select.set_options(
+        options = [
             (f"{name} ({len(members & catalog_names):,})", name) for name, members in self.parameter_groups.items()
-        )
+        ]
+        select.set_options(options)
+        if options:
+            select.styles.width = group_select_width((label for label, _ in options), GROUP_SELECT_PROMPT)
         if self.group is not None:
             select.value = self.group
 

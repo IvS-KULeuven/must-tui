@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New: `must-gui`, a Qt window to search and plot the parameters (with the `gui` extra:
   `pip install 'must-tui[gui]'`). Same configuration, MIB, plugins and recent time ranges as the TUI; pan and zoom
   with the Matplotlib toolbar fetch what the plotted data doesn't cover. See docs/gui.md for what it can't do yet.
+- The GUI shows the selected parameter's metadata from MUST (requested once the selection stays on it), and offers its
+  data range (all of it, or the last hour, day, … up to its last sample) in the *Ranges* menu.
 
 ### Log file
 

@@ -39,7 +39,8 @@ from must_tui.catalog import ParameterCatalog
 from must_tui.datetimes import TimeRange, format_datetime, parse_datetime
 from must_tui.fetching import Fetcher
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async
-from must_tui.must import MustContext, load_parameter_catalog_async, login
+from must_tui.must import MustContext, get_parameter_metadata, load_parameter_catalog_async, login
+from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, metadata_for_provider, parameter_data_range
 from must_tui.plot_model import (
     MAX_PLOT_MATCHES,
     PLOT_MATCHES_CONFIRM,
@@ -52,9 +53,10 @@ from must_tui.plot_model import (
 from must_tui.plugins import LoadedPlugin, activate_plugin, parameter_groups_from_plugin
 from must_tui.profile import MissionProfile
 from must_tui.search import match_options
-from must_tui.series import derived_parameters_from_plugin
+from must_tui.series import derived_parameter_metadata, derived_parameters_from_plugin
 from must_tui.time_ranges import (
     add_recent_time_range,
+    data_range_presets,
     default_time_range,
     get_time_range_history_path,
     load_recent_time_ranges,
@@ -68,6 +70,10 @@ log = logging.getLogger("must_tui.gui")
 
 SEARCH_DEBOUNCE_MS = 150
 """Milliseconds after the last key in the search field before searching."""
+
+METADATA_DELAY_MS = 400
+"""Milliseconds the selection must stay on a parameter before its metadata is requested from MUST: moving through
+the list with the arrow keys makes no request per row."""
 
 STATUS_MESSAGE_MS = 15_000
 """How long a summary stays in the status bar (a warning stays until the next message)."""
@@ -118,6 +124,12 @@ class MainWindow(QMainWindow):
         """Names being fetched by a plot task: picking one again meanwhile doesn't fetch it twice."""
         self._search_generation = 0
         self._latest_recent_from_navigation = False
+        self.info_name: str | None = None
+        """The parameter in the info panel (the list's current one)."""
+        self.metadata: dict | None = None
+        """MUST's metadata of `info_name`: `None` while not (yet) loaded."""
+        self._metadata_note = ""
+        """Shown instead of the metadata while there is none: "loading…", "offline", a failure."""
         self._startup_warnings: list[str] | None = None
         """While `start()` runs: the warnings shown so far, to show again at the end."""
 
@@ -153,6 +165,12 @@ class MainWindow(QMainWindow):
         self.plot_selected_button.clicked.connect(self.plot_selected)
         self.info_view = QTextBrowser()
 
+        self._metadata_timer = QTimer(self)
+        self._metadata_timer.setSingleShot(True)
+        self._metadata_timer.setInterval(METADATA_DELAY_MS)
+        self._metadata_timer.timeout.connect(
+            lambda: self._run("metadata", self._load_metadata(self.info_name), exclusive=True)
+        )
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(SEARCH_DEBOUNCE_MS)
@@ -366,13 +384,76 @@ class MainWindow(QMainWindow):
                 self.show_parameter_info(name)
 
     def show_parameter_info(self, name: str) -> None:
+        """Show `name`'s MIB fields at once, and its MUST metadata once the selection stays on it (see
+        `METADATA_DELAY_MS`); a derived parameter's metadata is local, offline there is none."""
+
+        self.info_name = name
+        self.metadata = None
+        self._metadata_timer.stop()
+        if (task := self._tasks.get("metadata")) is not None and not task.done():
+            task.cancel()
+        if name in self.catalog.derived:
+            self.metadata = derived_parameter_metadata(self.catalog.derived[name])
+        elif self.offline or not self.fetcher.ctx.authenticated:
+            self._metadata_note = "Offline: no metadata from MUST."
+        else:
+            self._metadata_note = "Loading…"
+            self._metadata_timer.start()
+        self._render_info()
+
+    async def _load_metadata(self, name: str | None) -> None:
+        if name is None:
+            return
+        try:
+            records = await get_parameter_metadata(self.fetcher.ctx, name)
+        except Exception as exc:
+            log.error(f"Loading the metadata of {name} failed: {exc!r}")
+            records, note = [], "Loading the metadata failed (see the log)."
+        else:
+            note = "MUST has no metadata for this parameter."
+        if name != self.info_name:
+            return  # another parameter was selected meanwhile
+        self.metadata = metadata_for_provider(records, self.profile.data_provider) or None
+        self._metadata_note = note
+        self._render_info()
+
+    def _render_info(self) -> None:
+        """The info panel: the MIB's fields, MUST's metadata, and how many samples of it are plotted."""
+
+        name = self.info_name
+        if name is None:
+            self.info_view.clear()
+            return
+
+        def table(fields) -> str:
+            rows = "".join(
+                f"<tr><td><b>{html.escape(str(key))}</b></td><td>{html.escape(str(value))}</td></tr>"
+                for key, value in fields
+            )
+            return f"<table cellspacing='3'>{rows}</table>"
+
         info = self.catalog.parameter_info(name)
-        rows = "".join(
-            f"<tr><td><b>{html.escape(str(key))}</b></td><td>{html.escape(str(value))}</td></tr>"
-            for key, value in info.items()
+        mib = table(info.items()) if info else "<p>Not in the MIB.</p>"
+        if self.metadata is not None:
+            fields = [(field, self.metadata.get(field, "N/A")) for field in PARAMETER_METADATA_FIELDS]
+            must = table(fields)
+        else:
+            must = f"<p>{html.escape(self._metadata_note)}</p>"
+        samples = sum(len(series.values) for series in self.plot_model.series if series.name == name)
+        plotted = f"<p><b>plotted samples</b> {samples:,}</p>" if samples else ""
+        self.info_view.setHtml(
+            f"<h3>{html.escape(name)}</h3><h4>MIB</h4>{mib}<h4>MUST</h4>{must}{plotted}"
         )
-        body = f"<table cellspacing='4'>{rows}</table>" if rows else "<p>Not in the MIB.</p>"
-        self.info_view.setHtml(f"<h3>{html.escape(name)}</h3>{body}")
+
+    def data_range(self) -> TimeRange | None:
+        """The selected parameter's first to last sample, from MUST's metadata; `None` when unknown."""
+
+        if self.metadata is None:
+            return None
+        try:
+            return parameter_data_range(self.metadata)
+        except ValueError:
+            return None
 
     def select_names(self, names: list[str]) -> None:
         """Select the list entries of `names` (those shown)."""
@@ -436,6 +517,13 @@ class MainWindow(QMainWindow):
         menu.clear()
         for label, time_range in time_range_presets():
             menu.addAction(label, lambda time_range=time_range: self.set_time_range(time_range))
+        data_range = self.data_range()
+        if data_range is not None:
+            menu.addSection(f"Data of {self.info_name}")
+            text = f"All data: {format_datetime(data_range.start)} – {format_datetime(data_range.end)}"
+            menu.addAction(text, lambda: self.set_time_range(data_range))
+            for label, time_range in data_range_presets(data_range):
+                menu.addAction(label, lambda time_range=time_range: self.set_time_range(time_range))
         recent = [time_range for time_range in self.recent_time_ranges if time_range != self.time_range]
         if recent:
             menu.addSection("Recent")
@@ -487,6 +575,7 @@ class MainWindow(QMainWindow):
         if with_data:
             self.plot_model.xlimits = (self.time_range.start, self.time_range.end)
             self.plot_canvas.draw_model()
+            self._render_info()  # its plotted samples
         self._message(summary.message, summary.severity)
         return summary
 
@@ -505,12 +594,14 @@ class MainWindow(QMainWindow):
         self.plot_model.series = merge_reload(self.plot_model.series, names, outcome.reloaded, outcome.without_data)
         self.plot_model.xlimits = (self.time_range.start, self.time_range.end)
         self.plot_canvas.draw_model()
+        self._render_info()
         self._message(outcome.summary.message, outcome.summary.severity)
         return outcome.summary
 
     def clear_plot(self) -> None:
         self.plot_model.clear()
         self.plot_canvas.draw_model()
+        self._render_info()
 
     def _points_only_changed(self, checked: bool) -> None:
         self.plot_canvas.points_only = checked

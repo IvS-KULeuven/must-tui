@@ -69,7 +69,43 @@ def _fake_must(monkeypatch, authenticated=True, catalog=CATALOG):
     monkeypatch.setattr(window_module, "load_parameter_catalog_async", fake_catalog)
     monkeypatch.setattr(window_module, "load_mib_async", fake_mib)
     monkeypatch.setattr(fetching, "get_parameter_data", fake_data)
+    _fake_metadata(monkeypatch, {})
     return requests, catalog_calls
+
+
+def _fake_metadata(monkeypatch, records, error=None):
+    """Fake `get_parameter_metadata`: `records[name]` (a list, one per data provider); returns the names asked."""
+
+    calls = []
+
+    async def fake_get_parameter_metadata(_ctx, name):
+        calls.append(name)
+        if error is not None:
+            raise error
+        return records.get(name, [])
+
+    monkeypatch.setattr(window_module, "get_parameter_metadata", fake_get_parameter_metadata)
+    return calls
+
+
+METADATA_A = {
+    "description": "ICU_TERM_1", "data-type": "DOUBLE", "first-sample": "2025-01-01 00:00:00",
+    "last-sample": "2025-10-01 12:00:00", "subsystem": "TM", "id": "1823", "unit": "none", "parameter-type": "TM",
+    "name": "TEMP_A", "provider": "PLATO",
+}
+
+
+def _select(window, name):
+    """Make `name` the list's current entry, as clicking it does."""
+
+    row = next(row for row, label in enumerate(window.list_model.labels) if window.catalog.name_of(label) == name)
+    window.list_view.setCurrentIndex(window.list_model.index(row))
+
+
+async def _metadata_loaded(window):
+    await asyncio.sleep(window_module.METADATA_DELAY_MS / 1000 + 0.1)
+    if (task := window._tasks.get("metadata")) is not None:
+        await asyncio.wait([task])
 
 
 def _run(qt_app, test):
@@ -376,3 +412,79 @@ def test_plugin_groups_fill_the_selector_and_filter_the_list(monkeypatch, qt_app
         assert len(window.list_model.labels) == 3
 
     _run(qt_app, test)
+
+
+def test_metadata_is_requested_once_the_selection_stays_and_is_the_missions(monkeypatch, qt_app):
+    _fake_must(monkeypatch)
+    calls = _fake_metadata(monkeypatch, {"TEMP_A": [{**METADATA_A, "provider": "OTHER", "unit": "V"}, METADATA_A]})
+
+    async def test(window):
+        for name in ("VOLT_C", "TEMP_B", "TEMP_A"):  # moving through the list: no request per row
+            _select(window, name)
+            await asyncio.sleep(0.05)
+        assert "Loading…" in window.info_view.toPlainText()
+        await _metadata_loaded(window)
+        assert calls == ["TEMP_A"]
+        assert window.metadata["unit"] == "none"  # the PLATO record, not the other provider's
+        text = window.info_view.toPlainText()
+        assert "ICU_TERM_1" in text and "2025-10-01 12:00:00" in text and "DOUBLE" in text
+        assert "plotted samples" not in text
+
+        window.time_range = DAY
+        await window.plot_parameters(["TEMP_A"])
+        assert "plotted samples 10" in window.info_view.toPlainText()
+        window.clear_plot()
+        assert "plotted samples" not in window.info_view.toPlainText()
+
+    _run(qt_app, test)
+
+
+def test_the_ranges_menu_offers_the_selected_parameters_data_range(monkeypatch, qt_app):
+    _fake_must(monkeypatch)
+    _fake_metadata(monkeypatch, {"TEMP_A": [METADATA_A]})
+
+    async def test(window):
+        window._fill_range_menu()
+        assert not any(action.text().startswith("All data") for action in window.range_menu.actions())
+        _select(window, "TEMP_A")
+        await _metadata_loaded(window)
+        window._fill_range_menu()
+        actions = {action.text(): action for action in window.range_menu.actions()}
+        assert "Data of TEMP_A" in actions
+        actions["All data: 2025-01-01 00:00:00 – 2025-10-01 12:00:00"].trigger()
+        assert window.time_range == TimeRange(dt.datetime(2025, 1, 1), dt.datetime(2025, 10, 1, 12))
+        actions["Last 6 hours of data"].trigger()
+        assert window.time_range == TimeRange(dt.datetime(2025, 10, 1, 6), dt.datetime(2025, 10, 1, 12))
+
+    _run(qt_app, test)
+
+
+def test_no_metadata_request_offline_for_a_derived_parameter_or_after_a_failure(monkeypatch, qt_app):
+    from must_tui.series import DerivedParameter
+
+    _fake_must(monkeypatch, authenticated=False)
+    calls = _fake_metadata(monkeypatch, {})
+
+    async def offline(window):
+        window.show_parameter_info("TEMP_A")
+        await _metadata_loaded(window)
+        assert calls == [] and "Offline" in window.info_view.toPlainText()
+
+    _run(qt_app, offline)
+
+    _fake_must(monkeypatch)
+    calls = _fake_metadata(monkeypatch, {}, error=RuntimeError("boom"))
+
+    async def derived_and_failure(window):
+        window.catalog.derived = {"SUM": DerivedParameter("SUM", "A plus B", ("TEMP_A", "TEMP_B"), sum, unit="degC")}
+        window.show_parameter_info("SUM")
+        await _metadata_loaded(window)
+        assert calls == [] and window.metadata["data-type"] == "derived"
+        assert window.data_range() is None
+
+        window.show_parameter_info("TEMP_B")
+        await _metadata_loaded(window)
+        assert calls == ["TEMP_B"] and window.metadata is None
+        assert "failed (see the log)" in window.info_view.toPlainText()
+
+    _run(qt_app, derived_and_failure)

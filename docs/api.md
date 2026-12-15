@@ -58,6 +58,10 @@ The API reference below is generated from source files in src/must_tui.
 
 ::: must_tui.search
 
+## must_tui.plot_model
+
+::: must_tui.plot_model
+
 ## must_tui.plotting
 
 ::: must_tui.plotting

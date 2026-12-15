@@ -496,37 +496,11 @@ def test_set_time_range_from_code_sends_nothing():
     _run(test)
 
 
-class _FakePlotter:
-    def __init__(self, series):
-        self.labels = [name for name, _, _ in series]
-        self.time = [t for _, t, _ in series]
-        self.data = [v for _, _, v in series]
-        self.fetched_ranges = [(None, False) for _ in series]
-        self.xlimits = self.ylimits = None
-
-    def clear_plot(self):
-        self.labels, self.time, self.data, self.fetched_ranges = [], [], [], []
-
-    def set_xlimits(self, start, end):
-        self.xlimits = (start, end)
-
-    def set_ylimits(self, ymin, ymax):
-        self.ylimits = (ymin, ymax)
-
-    async def update(self, name, timestamps, values, time_range, truncated=False, redraw=True):
-        self.labels.append(name)
-        self.time.append(timestamps)
-        self.data.append(values)
-        self.fetched_ranges.append((time_range, truncated))
-
-    def replot(self):
-        pass
-
-
 def _app_for_reload(monkeypatch, plotted, server_data, during_fetch=None, truncated_names=frozenset()):
     app = must_app.MUSTApp()
     app.time_range = TimeRange(dt.datetime(2025, 10, 1), dt.datetime(2025, 10, 2))
-    app.plot_widget = _FakePlotter(plotted)
+    for name, timestamps, values in plotted:
+        app.plot_model.add(name, timestamps, values)
     app.notifications = []
     app.notify = lambda message, **kwargs: app.notifications.append(message)
     requests = []
@@ -612,8 +586,7 @@ def test_reload_respects_clear_and_selection_during_the_fetch(monkeypatch):
 
     def clear_then_select_c(app):
         app.plot_widget.clear_plot()
-        plot = app.plot_widget
-        plot.labels, plot.time, plot.data, plot.fetched_ranges = ["C"], [new], [[9.0]], [(None, False)]
+        app.plot_model.add("C", new, [9.0])
 
     app, _ = _app_for_reload(monkeypatch, [("A", old, [1.0])], server_data, during_fetch=clear_then_select_c)
 

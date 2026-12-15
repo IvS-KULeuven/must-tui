@@ -62,6 +62,7 @@ from must_tui.plugins import (
     parameter_groups_from_plugin,
 )
 from must_tui.catalog import ParameterCatalog
+from must_tui.plot_model import PlotModel, merge_reload, plot_summary, reload_outcome
 from must_tui.fetching import MAX_PARALLEL_FETCHES, Fetcher  # noqa: F401 -- also imported from here
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
@@ -440,20 +441,51 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
     points_only: var[bool] = var(False)
     """Draw the samples only (scatter), without lines connecting consecutive samples."""
 
-    def __init__(self, must_ctx: MustContext) -> None:
+    def __init__(self, must_ctx: MustContext, plot_model: PlotModel | None = None) -> None:
+        """`plot_model` holds what is plotted (the app's, shared with the other views); a new one without."""
+
         super().__init__()
         self.must_ctx = must_ctx
+        self.plot_model = plot_model if plot_model is not None else PlotModel()
         self.title: str = "Parameter Data Plot"
-        self.data: list[list[float]] = []
-        self.time: list[list[datetime.datetime]] = []
-        self.labels: list[str] = []
-        self.fetched_ranges: list[tuple[TimeRange | None, bool]] = []
-        """Per series: the time range its data was fetched for (None: unknown), and whether that fetch was truncated."""
         self.display_series: list[tuple[list[float], list[float]]] = []
-        """Per series, the part within `xlimits` (all of it without limits), downsampled, with UTC POSIX timestamps
-        (see `time_axis_ticks()`), as drawn by plotext. Rebuilt for new limits by `refresh_detail()`."""
-        self.xlimits: tuple[datetime.datetime, datetime.datetime] | None = None
-        self.ylimits: tuple[float, float] | None = None
+        """Per series of the model, the part within `xlimits` (all of it without limits), downsampled, with UTC POSIX
+        timestamps (see `time_axis_ticks()`), as drawn by plotext. Rebuilt from the model by `refresh_detail()`."""
+
+    # The model's state, as parallel lists (read-only views): the API this widget had before the model existed.
+
+    @property
+    def labels(self) -> list[str]:
+        return [series.name for series in self.plot_model.series]
+
+    @property
+    def time(self) -> list[list[datetime.datetime]]:
+        return [series.timestamps for series in self.plot_model.series]
+
+    @property
+    def data(self) -> list[list[float]]:
+        return [series.values for series in self.plot_model.series]
+
+    @property
+    def fetched_ranges(self) -> list[tuple[TimeRange | None, bool]]:
+        """Per series: the time range its data was fetched for (None: unknown), and whether that fetch was truncated."""
+        return [(series.fetched_range, series.truncated) for series in self.plot_model.series]
+
+    @property
+    def xlimits(self) -> tuple[datetime.datetime, datetime.datetime] | None:
+        return self.plot_model.xlimits
+
+    @xlimits.setter
+    def xlimits(self, value: tuple[datetime.datetime, datetime.datetime] | None) -> None:
+        self.plot_model.xlimits = value
+
+    @property
+    def ylimits(self) -> tuple[float, float] | None:
+        return self.plot_model.ylimits
+
+    @ylimits.setter
+    def ylimits(self, value: tuple[float, float] | None) -> None:
+        self.plot_model.ylimits = value
 
     def set_context(self, must_ctx: MustContext) -> None:
         self.must_ctx = must_ctx
@@ -464,10 +496,7 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
         self.refresh()
 
     def clear_plot(self) -> None:
-        self.data = []
-        self.time = []
-        self.labels = []
-        self.fetched_ranges = []
+        self.plot_model.clear()
         self.display_series = []
         self.title = colored_plot_title(self.labels)
         self.plt.clear_data()
@@ -508,17 +537,10 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
         With `redraw=False` the plot isn't redrawn: call `replot()` after adding several series.
         """
 
-        # Sorted by time, for the bisect in _display_part(). Not documented by MUST link, so don't rely on it.
-        if any(later < earlier for earlier, later in zip(timestamps, timestamps[1:])):
-            pairs = sorted(zip(timestamps, values), key=lambda pair: pair[0])
-            timestamps, values = [time for time, _ in pairs], [value for _, value in pairs]
-
-        self.time.append(timestamps)
-        self.data.append(values)
-        self.labels.append(par_name)
-        self.fetched_ranges.append((time_range, truncated))
+        # The model sorts it by time, for the bisect in _display_part().
+        series = self.plot_model.add(par_name, timestamps, values, time_range, truncated)
         self.title = colored_plot_title(self.labels)
-        self.display_series.append(self._display_part(timestamps, values))
+        self.display_series.append(self._display_part(series.timestamps, series.values))
 
         log.info(f"Updating plot for {par_name} with {len(values)} data points, {max(values)=}.")
 
@@ -583,29 +605,29 @@ class TimeRangePlotter(PlotWidget, can_focus=True):
         return [utc_timestamp(time) for time in display_time], display_values
 
     def refresh_detail(self) -> None:
-        """Redraw every series for the current `xlimits` from its full-resolution data.
+        """Redraw every series for the current `xlimits` from its full-resolution data (in the model).
 
-        After zooming in without fetching again, this shows the detail the earlier, wider downsampling left out.
+        After zooming in without fetching again, this shows the detail the earlier, wider downsampling left out. Also
+        what to call after the model's series were changed directly (see `MUSTApp._show_plot_model()`).
         """
 
+        self.title = colored_plot_title(self.labels)
         self.display_series = [self._display_part(time, data) for time, data in zip(self.time, self.data)]
         self.replot()
 
     def covers(self, time_range: TimeRange) -> bool:
-        """Whether every plotted series already has all its data for `time_range`, so it needn't be fetched again."""
+        """Whether every plotted series already has all its data for `time_range` (see `PlotModel.covers()`)."""
 
-        return all(
-            fetched is not None and not truncated and fetched.start <= time_range.start and time_range.end <= fetched.end
-            for fetched, truncated in self.fetched_ranges
-        )
+        return self.plot_model.covers(time_range)
 
     def action_navigate(self, action: str, amount: float, divisor: int = 1) -> None:
         """Post `Navigate(action, amount / divisor)`; the divisor because binding arguments must be literals."""
 
         self.post_message(self.Navigate(action, amount / divisor))
 
-    async def _watch_marker(self) -> None:
-        """React to the marker being changed."""
+    def _watch_marker(self) -> None:
+        """React to the marker being changed. Not async: it only redraws, and an async watcher on a plotter that
+        isn't mounted (as in tests) was never awaited ("coroutine ... was never awaited" warnings)."""
         self.replot()
 
     def _watch_points_only(self) -> None:
@@ -985,7 +1007,10 @@ class MUSTApp(App[None]):
         self._search_generation: int = 0
         self.fuzz = False
         self.markers = cycle(self.MARKERS.keys())
-        self.plot_widget: TimeRangePlotter = TimeRangePlotter(self.must_ctx)
+        self.plot_model = PlotModel()
+        """What is plotted: the series, the range shown, a locked Y range. The TUI plot draws it; the Matplotlib
+        window gets a copy of it (`sync_from_plotter()`)."""
+        self.plot_widget: TimeRangePlotter = TimeRangePlotter(self.must_ctx, self.plot_model)
         self.matplotlib_plotter = MatplotlibPlotter(describe=self.catalog.mib_description)
         self.plot_backend = "textual"
         self._latest_recent_from_navigation = False
@@ -1597,7 +1622,7 @@ class MUSTApp(App[None]):
         if self.plot_backend == "matplotlib":
             self.matplotlib_plotter.set_xlimits(time_range.start, time_range.end)
 
-        if self.plot_widget.covers(time_range):
+        if self.plot_model.covers(time_range):
             # Everything plotted was fetched completely for a range containing this one. A reload still running
             # for an earlier range would only replace the data and is no longer needed.
             self.workers.cancel_group(self, "reload")
@@ -1664,9 +1689,7 @@ class MUSTApp(App[None]):
 
         default_range = self.manual_ylimits
         if default_range is None:
-            values = [value for series in self.plot_widget.data for value in series]
-            if values:
-                default_range = (min(values), max(values))
+            default_range = self.plot_model.value_range()
 
         result = await self.push_screen_wait(YAxisRangeDialog(default_range))
         if result is None:
@@ -1704,7 +1727,7 @@ class MUSTApp(App[None]):
                 self.plot_widget.loading = False
 
     async def _reload_plotted_parameters(self) -> None:
-        names = list(dict.fromkeys(self.plot_widget.labels))  # unique, in plot order
+        names = self.plot_model.names()
         if not names:
             return
 
@@ -1717,67 +1740,29 @@ class MUSTApp(App[None]):
             lambda: self.notify(f"Reloading {len(names)} plotted parameter(s) for {period}…", title="Time range changed"),
         )
 
-        reloaded: dict[str, tuple[list[datetime.datetime], list[float], TimeRange, bool]] = {}
-        without_data: list[str] = []
-        truncated_names: list[str] = []
-        failed: list[str] = []
         with self._stoppable_fetch(f"Reloading {names[0]}…") as (stop, set_progress):
             try:
                 results = await self._fetch_many(names, time_range, stop, set_progress, "Reloading")
             finally:
                 notice.cancel()
             stopped = stop.is_set()
-        for name, result in results.items():
-            if result.error:
-                failed.append(name)
-            elif result.timestamps and result.values:
-                reloaded[name] = (result.timestamps, result.values, time_range, result.incomplete)
-                if result.incomplete:
-                    truncated_names.append(name)
-            elif not result.stopped:
-                without_data.append(name)
+        outcome = reload_outcome(names, results, time_range, period, stopped)
 
-        # Selecting a parameter or clearing the plot may have happened while fetching. Keep what was added
-        # meanwhile (it was fetched for the new range already) and drop what was cleared.
-        plot = self.plot_widget
-        current = [
-            (label, t, v, *fetched) for label, t, v, fetched in zip(plot.labels, plot.time, plot.data, plot.fetched_ranges)
-        ]
-        current_names = {label for label, *_ in current}
-        series = [(name, *reloaded[name]) for name in names if name in reloaded and name in current_names]
-        # Not reloaded because stopped before (or during, without any sample): its earlier series stays.
-        kept = {name for name in names if name not in reloaded and name not in without_data}
-        series += [entry for entry in current if entry[0] not in names or entry[0] in kept]
-
-        self.plot_widget.clear_plot()
+        # Selecting a parameter or clearing the plot may have happened while fetching: see merge_reload().
+        series = merge_reload(self.plot_model.series, names, outcome.reloaded, outcome.without_data)
         if series:
             # The range shown now, not necessarily the one fetched for: it may have been panned/zoomed meanwhile.
             self.plot_widget.set_xlimits(self.time_range.start, self.time_range.end)
             self._apply_ylimits(self.plot_widget)
-            for name, timestamps, values, fetched_range, was_truncated in series:
-                await self.plot_widget.update(
-                    name, timestamps, values, fetched_range, truncated=was_truncated, redraw=False
-                )
-            self.plot_widget.replot()
+            self.plot_model.series = series
+            self.plot_widget.refresh_detail()
+        else:
+            self.plot_widget.clear_plot()
         if self.plot_backend == "matplotlib":
             self.matplotlib_plotter.sync_from_plotter(self.plot_widget)
 
-        message = f"Reloaded {len(reloaded)} of {len(names)} parameter(s) for {period}."
-        if stopped:
-            message = f"Stopped: {message}"
-            if kept - set(failed):
-                message += f" Not reloaded (the earlier data is still shown): {', '.join(sorted(kept - set(failed)))}."
-        if failed:
-            message += f" Failed (the earlier data is still shown, see the log): {', '.join(failed)}."
-        if without_data:
-            message += f" No data in this range for: {', '.join(without_data)} (removed from the plot)."
-        if truncated_names:
-            message += f" Only partial data for: {', '.join(truncated_names)}."
-        self.notify(
-            message,
-            title="Time range changed",
-            severity="warning" if (stopped or without_data or truncated_names or failed) else "information",
-        )
+        self.notify(outcome.summary.message, title="Time range changed", severity=outcome.summary.severity)
+
 
     # --- fetching (`self.fetcher`): progress above the plot, Escape stops it ------------------------------------
 
@@ -1885,7 +1870,7 @@ class MUSTApp(App[None]):
         sums up what was plotted, what had no data, and what is incomplete.
         """
 
-        plotted = set(self.plot_widget.labels)
+        plotted = set(self.plot_model.names())
         new = [name for name in names if name not in plotted]
         already = len(names) - len(new)
         if not new:
@@ -1928,20 +1913,7 @@ class MUSTApp(App[None]):
         finally:
             self.plot_widget.loading = False
 
-        with_data = [name for name in new if results[name].timestamps and results[name].values]
-        failed = [name for name in new if results[name].error]
-        no_response = [
-            name for name in new
-            if name not in with_data and not results[name].error and not results[name].responded
-            and not results[name].stopped
-        ]
-        without_data = [
-            name for name in new
-            if name not in with_data and not results[name].error and results[name].responded
-            and not results[name].stopped
-        ]
-        not_fetched = [name for name in new if name not in with_data and results[name].stopped]
-        incomplete = [name for name in with_data if results[name].incomplete]
+        with_data, summary = plot_summary(new, results, already, stopped)
 
         if with_data:
             self.plot_widget.set_xlimits(self.time_range.start, self.time_range.end)
@@ -1955,23 +1927,7 @@ class MUSTApp(App[None]):
             if self.plot_backend == "matplotlib":
                 self.matplotlib_plotter.sync_from_plotter(self.plot_widget)
 
-        message = f"Plotted {len(with_data)} of {len(new)} parameter(s)."
-        if stopped:
-            message = f"Stopped: {message}"
-            if not_fetched:
-                message += f" Not loaded: {', '.join(not_fetched)}."
-        if already:
-            message += f" {already} already plotted."
-        if failed:
-            message += f" Failed (see the log): {', '.join(failed)}."
-        if no_response:
-            message += f" No response from MUST for: {', '.join(no_response)}."
-        if without_data:
-            message += f" No data in this range for: {', '.join(without_data)}."
-        if incomplete:
-            message += f" Only partial data for: {', '.join(incomplete)}."
-        problems = stopped or failed or no_response or without_data or incomplete
-        self.notify(message, title="Plot", severity="warning" if problems else "information")
+        self.notify(summary.message, title="Plot", severity=summary.severity)
 
     @on(ParameterSelected)
     def on_par_selected(self, message: ParameterSelected) -> None:
@@ -2141,17 +2097,15 @@ class MUSTApp(App[None]):
         """Remove the plotted series of `names` (keeping the others as they are); returns the names removed."""
 
         plot = self.plot_widget
-        series = list(zip(plot.labels, plot.time, plot.data, plot.fetched_ranges))
-        keep = [entry for entry in series if entry[0] not in names]
-        removed = list(dict.fromkeys(label for label, *_ in series if label in names))
+        removed = self.plot_model.remove(names)
         if not removed:
             return []
-        plot.clear_plot()
-        if keep:
+        if self.plot_model.series:
             plot.set_xlimits(self.time_range.start, self.time_range.end)
             self._apply_ylimits(plot)
-            for label, timestamps, values, (fetched_range, truncated) in keep:
-                await plot.update(label, timestamps, values, fetched_range, truncated=truncated)
+            plot.refresh_detail()
+        else:
+            plot.clear_plot()
         if self.plot_backend == "matplotlib":
             self.matplotlib_plotter.sync_from_plotter(plot)
         return removed

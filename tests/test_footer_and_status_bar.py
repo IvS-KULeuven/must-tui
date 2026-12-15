@@ -91,7 +91,7 @@ def test_ctrl_l_clears_the_plot_regardless_of_focus(monkeypatch):
     async def test(app, pilot):
         # No bare letters remain in BINDINGS, so this must work the same whether the search Input (which
         # swallows bare letters as typed text) or some other widget has focus.
-        app.plot_widget.labels = ["X"]
+        app.plot_model.add("X", [dt.datetime(2025, 1, 1)], [1.0])
         await pilot.press("ctrl+l")
         assert app.plot_widget.labels == []
 
@@ -99,7 +99,7 @@ def test_ctrl_l_clears_the_plot_regardless_of_focus(monkeypatch):
         checkbox.focus()
         await pilot.pause()
 
-        app.plot_widget.labels = ["X"]
+        app.plot_model.add("X", [dt.datetime(2025, 1, 1)], [1.0])
         await pilot.press("ctrl+l")
         assert app.plot_widget.labels == []
 

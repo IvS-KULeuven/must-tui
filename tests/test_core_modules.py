@@ -20,6 +20,7 @@ UI_FREE_MODULES = [
     "must",
     "parameter_cache",
     "parameter_metadata",
+    "plot_model",
     "plotting",
     "plugin_context",
     "plugins",

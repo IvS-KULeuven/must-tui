@@ -1,0 +1,1131 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for the must-tui project">
+      
+      
+      
+        <link rel="canonical" href="https://ivs-kuleuven.github.io/must-tui/plugins/">
+      
+      
+        <link rel="prev" href="../env/">
+      
+      
+        <link rel="next" href="../api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>Mission plugins - must-tui</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../stylesheets/api.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#mission-plugins" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="must-tui" class="md-header__button md-logo" aria-label="must-tui" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            must-tui
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Mission plugins
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/IvS-KULeuven/must-tui" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    IvS-KULeuven/must-tui
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="must-tui" class="md-nav__button md-logo" aria-label="must-tui" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    must-tui
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/IvS-KULeuven/must-tui" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    IvS-KULeuven/must-tui
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the TUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../env/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mission plugins
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mission plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#finding-and-switching-plugins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Finding and switching plugins
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-generic-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The generic plugin
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#writing-a-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Writing a plugin
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hooks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hooks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Hooks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#parameter-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameter groups
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sample-values-from-must" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sample values from MUST
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#derived-parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Derived parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#finding-and-switching-plugins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Finding and switching plugins
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-generic-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The generic plugin
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#writing-a-plugin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Writing a plugin
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hooks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hooks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Hooks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#parameter-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameter groups
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sample-values-from-must" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sample values from MUST
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#derived-parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Derived parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="mission-plugins">Mission plugins<a class="headerlink" href="#mission-plugins" title="Permanent link">&para;</a></h1>
+<p>must-tui itself knows nothing about a particular mission. Mission-specific behaviour lives in a <strong>plugin</strong>: a small
+Python object in a package of its own (for PLATO, for example, in <code>plato-pcot-scripts</code>). A mission in the config file
+names its plugin:</p>
+<pre><code class="language-json">&quot;missions&quot;: {
+    &quot;plato&quot;: {&quot;data_provider&quot;: &quot;PLATO&quot;, &quot;plugin&quot;: &quot;plato&quot;}
+}
+</code></pre>
+<p><code>MUST_TUI_PLUGIN</code> overrides it (set it to an empty value for no plugin). Only the configured plugin is loaded. When it
+isn't installed or fails to load, must-tui shows a warning and works as without a plugin; the status bar shows
+<code>plugin: &lt;name&gt;</code>, or <code>plugin: &lt;name&gt; (not loaded)</code>.</p>
+<h2 id="finding-and-switching-plugins">Finding and switching plugins<a class="headerlink" href="#finding-and-switching-plugins" title="Permanent link">&para;</a></h2>
+<p><code>must-tui --list-plugins</code> prints the installed plugins (name, entry point and package), marks the one configured for
+the mission (<code>--mission</code> and <code>--config</code> apply), and exits. Listing doesn't import the plugins.</p>
+<p>In the app, <code>F10</code> shows the same list, with "No plugin" and the active plugin marked. Picking another one switches
+to it until must-tui stops: the parameter descriptions and groups are rebuilt, and the group selector goes back to
+all parameters. The config file is never changed; to keep the plugin, set <code>"plugin"</code> in the mission (or
+<code>MUST_TUI_PLUGIN</code>). When the chosen plugin can't be loaded, the current one stays and the error is shown. A MIB
+source type that the new plugin adds (<code>mib_fetchers</code>) is used from the next MIB refresh (<code>F5</code>) on; source types of
+the previous plugin stay registered until must-tui stops.</p>
+<h2 id="the-generic-plugin">The generic plugin<a class="headerlink" href="#the-generic-plugin" title="Permanent link">&para;</a></h2>
+<p>must-tui comes with one optional plugin, <code>generic</code>, for any mission with a MIB. It groups the parameters by
+generic SCOS-2000 PCF fields: "Not in the MIB" (parameters MUST knows but the MIB doesn't describe), "Numeric",
+"Status" and "Text" (<code>PCF_CATEG</code>), "Synthetic" (<code>PCF_NATUR</code> D, H or S), and "Subsystem <id>" (<code>PCF_SUBSYS</code>).
+It has two commands: "Show the subsystem group of the selected parameter" (<code>Ctrl+G</code>) and "Parameter group summary"
+(command palette only). Try it with:</p>
+<pre><code class="language-bash">MUST_TUI_PLUGIN=generic must-tui
+</code></pre>
+<p>or <code>"plugin": "generic"</code> in a mission of the config file. A mission has one plugin; a mission plugin that wants
+these groups too can subclass <code>must_tui.generic_plugin.GenericPlugin</code> (and add to its <code>parameter_groups()</code>). Its
+source is also a starting point for a mission plugin.</p>
+<h2 id="writing-a-plugin">Writing a plugin<a class="headerlink" href="#writing-a-plugin" title="Permanent link">&para;</a></h2>
+<p>A plugin package registers a function (or class) in the <code>must_tui.plugins</code> entry-point group, in its
+<code>pyproject.toml</code>:</p>
+<pre><code class="language-toml">[project.entry-points.&quot;must_tui.plugins&quot;]
+plato = &quot;pcot.must_tui_plugin:create_plugin&quot;
+</code></pre>
+<p>The name on the left (<code>plato</code>) is what the config's <code>plugin</code> refers to. must-tui calls <code>create_plugin(context)</code> once,
+when the mission starts; <code>context.profile</code> is the mission's profile (its name, data provider and MIB sources) and
+<code>context.api_version</code> the plugin API version of this must-tui.</p>
+<pre><code class="language-python">class PlatoPlugin:
+    name = &quot;PLATO&quot;  # shown in the status bar
+    api_version = 1  # the plugin API version this plugin was written for
+
+    def __init__(self, context):
+        self.profile = context.profile
+
+    def parameter_description(self, mib_name, metadata, mib_info):
+        &quot;&quot;&quot;The description shown after the parameter name in the list, or None for must-tui's own.&quot;&quot;&quot;
+        # e.g. prefer the MIB's long description over MUST's
+        return mib_info.get(&quot;description_2&quot;) or None
+
+
+def create_plugin(context):
+    return PlatoPlugin(context)
+</code></pre>
+<p>The plugin doesn't need to import must-tui: every hook is optional, and must-tui only calls the ones the plugin has.
+A hook that raises an exception is logged and not called again in that session.</p>
+<h2 id="hooks">Hooks<a class="headerlink" href="#hooks" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Hook</th>
+<th>Called</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>at load</td>
+<td>The name shown to the user (default: the entry-point name).</td>
+</tr>
+<tr>
+<td><code>api_version</code></td>
+<td>at load</td>
+<td>The plugin API version it needs (default 1). A newer one than must-tui's is not loaded.</td>
+</tr>
+<tr>
+<td><code>mib_fetchers()</code></td>
+<td>at load</td>
+<td>Extra MIB source types: <code>{"sftp": fetch}</code>. <code>fetch(source, cached_meta)</code> is an <code>async</code> function returning an object with <code>content</code> (bytes, or <code>None</code> when the cached copy is still current), <code>etag</code> and <code>last_modified</code>; see <code>must_tui.mib_source.MibFetcher</code>. The downloaded file is cached like an <code>https://</code> source.</td>
+</tr>
+<tr>
+<td><code>parameter_description(mib_name, metadata, mib_info)</code></td>
+<td>per parameter, whenever the catalog or the MIB is (re)loaded</td>
+<td>The description shown in brackets after the name in the parameter list (and searched). <code>metadata</code> is the parameter's MUST metadata, <code>mib_info</code> its PCF fields (empty when the MIB doesn't have it). Return <code>None</code> to keep must-tui's own choice. Called for every parameter, so keep it fast.</td>
+</tr>
+</tbody>
+</table>
+<p>| <code>parameter_groups(catalog, mib)</code> | after every catalog or MIB (re)load, on a worker thread | Named groups of parameters, offered in a selector next to the search field: <code>{"Camera N1": ["NC01A001", …], …}</code>, shown in this order. <code>catalog</code> maps the MIB names known to MUST to their metadata, <code>mib</code> the loaded PCF (MIB name → fields). Members are MIB names; names that aren't in the catalog are ignored, and the selector shows per group how many are. An invalid group is logged and left out. |
+| <code>derived_parameters(catalog, mib)</code> | after every catalog or MIB (re)load, on a worker thread | Parameters computed from MUST parameters; see <a href="#derived-parameters">Derived parameters</a>. |
+| <code>commands()</code> | at load (and after an <code>F10</code> switch) | Commands for the command palette (<code>Ctrl+P</code>), each optionally on a key; see <a href="#commands">Commands</a>. |</p>
+<h3 id="parameter-groups">Parameter groups<a class="headerlink" href="#parameter-groups" title="Permanent link">&para;</a></h3>
+<p>When the plugin returns groups, a selector appears to the right of the Regex checkbox. Choosing a group limits the
+parameter list, and the search, to that group; "All parameters" shows everything again, and the status bar shows
+<code>&lt;n&gt; of &lt;total&gt; parameters in &lt;group&gt;</code>. When the groups are recomputed (after <code>F5</code>/<code>Ctrl+R</code>, or a background
+MIB refresh) and the selected group no longer exists, the list goes back to all parameters.</p>
+<pre><code class="language-python">import collections
+
+class PlatoPlugin:
+    def parameter_groups(self, catalog, mib):
+        groups = collections.defaultdict(list)
+        for name in catalog:
+            subsystem = mib.get(name, {}).get(&quot;subsys&quot;)
+            if subsystem:
+                groups[f&quot;Subsystem {subsystem}&quot;].append(name)
+        return dict(sorted(groups.items()))
+</code></pre>
+<h3 id="sample-values-from-must">Sample values from MUST<a class="headerlink" href="#sample-values-from-must" title="Permanent link">&para;</a></h3>
+<p>What must-tui plots, and what a plugin gets to work with, is the <code>value</code> of each sample in MUST link's response.
+One real response was checked (2026-12-09, PLATO parameter <code>DCUA1823</code>, <code>ICU_TERM_1</code>, the first page of 5,000
+samples):</p>
+<ul>
+<li><code>value</code> was a float in engineering units: 24.0–29.1 °C, not raw ADC counts, although the MIB gives this
+  parameter a calibration curve (<code>PCF_CURTX</code> <code>DCUFP00020</code>).</li>
+<li><code>calibratedValue</code> was <code>"N/A"</code> for every sample.</li>
+<li>MUST's own metadata for it said <code>dataType: DOUBLE</code> and <code>unit: "none"</code>, while the MIB says <code>degC</code>: take units from
+  the MIB.</li>
+</ul>
+<p>So don't apply the MIB's calibration curves to <code>value</code>: that would calibrate twice. Whether MUST calibrates the
+values itself or receives them calibrated, and whether status or text parameters look the same, was not checked.</p>
+<h3 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h3>
+<p><code>commands()</code> returns a list of commands; each is a dict (or an object with these attributes):</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code></td>
+<td>Unique within the plugin; letters, digits, <code>_</code>, <code>.</code> and <code>-</code>.</td>
+</tr>
+<tr>
+<td><code>title</code></td>
+<td>Shown in the command palette and the help (<code>F1</code>).</td>
+</tr>
+<tr>
+<td><code>run</code></td>
+<td>Called with a <code>CommandContext</code> (below) when the command is chosen.</td>
+</tr>
+<tr>
+<td><code>help</code></td>
+<td>Optional: one line, shown under the title in the palette.</td>
+</tr>
+<tr>
+<td><code>key</code></td>
+<td>Optional: <code>"ctrl+&lt;letter&gt;"</code> or <code>"f&lt;n&gt;"</code>. A key must-tui, its widgets or Textual already use (e.g. <code>Ctrl+T</code>, "Plot all matches") is refused with a warning; the command is then only in the palette. Mind the terminal (Ctrl+S, Ctrl+B in tmux) and that F11 is often its full-screen key.</td>
+</tr>
+</tbody>
+</table>
+<p>Every command is in the command palette (<code>Ctrl+P</code>, while the main screen shows), and the help (<code>F1</code>) lists the active
+plugin's commands with their keys. A plain function runs on a worker thread, so a slow one doesn't freeze the UI; an
+<code>async def</code> one runs on the event loop and must not block. An exception is shown as an error; the command stays
+available. A thread can't be stopped: when must-tui quits while a plain-function command still runs, the window
+closes at once but the process only ends when the command returns.</p>
+<p>The <code>CommandContext</code> (<code>must_tui.plugin_context</code>) is the command's view of the app:</p>
+<table>
+<thead>
+<tr>
+<th>Attribute / method</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>profile</code>, <code>plugin_name</code></td>
+<td>The mission profile and the plugin's name.</td>
+</tr>
+<tr>
+<td><code>catalog</code>, <code>mib</code></td>
+<td>The parameters MUST knows (MIB name → MUST metadata) and the loaded PCF (MIB name → fields). Read only.</td>
+</tr>
+<tr>
+<td><code>groups</code>, <code>group</code></td>
+<td>The plugin's parameter groups (name → MIB names) and the selected group (<code>None</code>: all).</td>
+</tr>
+<tr>
+<td><code>selected_parameter</code></td>
+<td>The MIB name of the parameter last picked, or <code>None</code>.</td>
+</tr>
+<tr>
+<td><code>plotted_parameters</code></td>
+<td>The MIB names of the plotted parameters.</td>
+</tr>
+<tr>
+<td><code>time_range</code></td>
+<td>The plot's time range (<code>start</code>, <code>end</code>: naive <code>datetime</code>s in UTC).</td>
+</tr>
+<tr>
+<td><code>notify(message, severity="information")</code></td>
+<td>A notification (<code>information</code>, <code>warning</code> or <code>error</code>).</td>
+</tr>
+<tr>
+<td><code>show_markdown(title, markdown)</code></td>
+<td>A dialog with Markdown text.</td>
+</tr>
+<tr>
+<td><code>select_parameter(mib_name)</code></td>
+<td>Pick a parameter as in the list: its MIB info, metadata and plot.</td>
+</tr>
+<tr>
+<td><code>select_group(name)</code></td>
+<td>Select a parameter group (<code>None</code>: all); <code>ValueError</code> for an unknown group.</td>
+</tr>
+<tr>
+<td><code>set_time_range(start, end)</code></td>
+<td>Set the plot's time range (an aware <code>datetime</code> is converted to UTC) and fetch the plotted parameters again; <code>ValueError</code> unless <code>start &lt; end</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The methods can be called from either kind of command. <code>select_parameter()</code>, <code>select_group()</code> and
+<code>set_time_range()</code> change the main screen, so they raise <code>RuntimeError</code> while a dialog is open (also the one of
+<code>show_markdown()</code>: call that last). Use only what is listed here, not the app behind it.</p>
+<p>The same commands work in the GUI (<code>must-gui</code>), in the menu of its plugin button, top left (with the help as tooltip). There:</p>
+<ul>
+<li>a key is refused when it is the GUI's own (<code>F1</code>, <code>Ctrl+Q</code>, <code>Ctrl+F</code>, <code>Ctrl+M</code>) or a text field's editing key (<code>Ctrl+A</code>, <code>Ctrl+C</code>,
+  <code>Ctrl+V</code>, <code>Ctrl+X</code>, <code>Ctrl+Y</code>, <code>Ctrl+Z</code>); a key the TUI refuses but the GUI doesn't (e.g. <code>Ctrl+T</code>) works there;</li>
+<li><code>selected_parameter</code> is the parameter in the info panel (the list's current one), not only one picked with Enter;</li>
+<li><code>show_markdown()</code> opens a window of its own, so the other methods don't raise <code>RuntimeError</code> meanwhile;</li>
+<li><code>select_parameter()</code> raises <code>ValueError</code> for a name that isn't a parameter.</li>
+</ul>
+<pre><code class="language-python">class PlatoPlugin:
+    def commands(self):
+        return [{&quot;id&quot;: &quot;camera&quot;, &quot;title&quot;: &quot;Show the camera of the selected parameter&quot;, &quot;key&quot;: &quot;ctrl+g&quot;,
+                 &quot;run&quot;: self.show_camera}]
+
+    def show_camera(self, context):
+        name = context.selected_parameter
+        if name is None:
+            context.notify(&quot;Pick a parameter first.&quot;, severity=&quot;warning&quot;)
+            return
+        context.show_markdown(name, f&quot;Camera: {camera_of(name)}&quot;)  # camera_of(): the plugin's own lookup
+</code></pre>
+<h3 id="derived-parameters">Derived parameters<a class="headerlink" href="#derived-parameters" title="Permanent link">&para;</a></h3>
+<p><code>derived_parameters(catalog, mib)</code> returns parameters that MUST doesn't have, computed from ones it has. Each is a
+dict (or an object with these attributes):</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>Shown in the parameter list; must not be the name of a MUST parameter.</td>
+</tr>
+<tr>
+<td><code>inputs</code></td>
+<td>The MUST parameters (MIB names, in <code>catalog</code>) it is computed from.</td>
+</tr>
+<tr>
+<td><code>compute</code></td>
+<td><code>compute(inputs) -&gt; (times, values)</code>; <code>inputs</code> maps each input's name to its <code>(times, values)</code>.</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>Optional: shown after the name in the list, as <code>[derived: &lt;description&gt;]</code>, and searched.</td>
+</tr>
+<tr>
+<td><code>unit</code></td>
+<td>Optional: shown in the parameter info.</td>
+</tr>
+</tbody>
+</table>
+<p><code>catalog</code> and <code>mib</code> are the same as for <code>parameter_groups()</code>, so the list can depend on which parameters exist. A
+derived parameter with a name MUST has, without a callable <code>compute</code>, or with an input MUST doesn't know is left
+out, with a warning.</p>
+<p>When a derived parameter is picked (or plotted again for a new time range), must-tui fetches its inputs for the
+time range, one after the other, and calls <code>compute</code> on a worker thread. The times are naive <code>datetime</code>s in UTC,
+sorted; the values are MUST's <code>value</code>s, in engineering units already (see <a href="#sample-values-from-must">Sample values from
+MUST</a>): don't apply MIB calibration curves to them. Inputs are sampled independently, so
+their times usually differ: <code>compute</code> decides how to combine them. It returns two sequences of equal length: the
+times (<code>datetime</code>s; aware ones are converted to UTC) and the values (numbers).</p>
+<ul>
+<li>An input without samples in the time range gives the derived parameter no data; <code>compute</code> isn't called.</li>
+<li><code>Escape</code> stops the fetch as for any parameter; when the inputs fetched until then have samples, <code>compute</code> gets
+  those and the result is marked incomplete.</li>
+<li>When <code>compute</code> raises or returns something else, the error is shown and nothing is plotted; the other derived
+  parameters keep working.</li>
+<li>No MUST request is made for a derived parameter's own metadata: the info panels show its description, unit and
+  inputs. It has no data range on MUST, so the Range… dialog can't offer one.</li>
+<li>After a plugin switch (<code>F10</code>), the previous plugin's derived parameters are removed from the plot.</li>
+<li>The REPL helpers (<code>get_parameter_series()</code> etc.) don't know derived parameters (yet).</li>
+<li>Like a command, a <code>compute</code> that still runs when must-tui quits keeps the process alive until it returns.</li>
+</ul>
+<pre><code class="language-python">import bisect
+
+
+class PlatoPlugin:
+    def derived_parameters(self, catalog, mib):
+        if not {&quot;DCUA1823&quot;, &quot;DCUA1824&quot;} &lt;= set(catalog):
+            return []
+        return [{
+            &quot;name&quot;: &quot;ICU_TERM_DIFF&quot;,
+            &quot;description&quot;: &quot;ICU_TERM_1 - ICU_TERM_2&quot;,
+            &quot;unit&quot;: &quot;degC&quot;,
+            &quot;inputs&quot;: [&quot;DCUA1823&quot;, &quot;DCUA1824&quot;],
+            &quot;compute&quot;: self.difference,
+        }]
+
+    @staticmethod
+    def difference(inputs):
+        (times, first), (times_2, second) = inputs[&quot;DCUA1823&quot;], inputs[&quot;DCUA1824&quot;]
+        result_times, result_values = [], []
+        for time, value in zip(times, first):
+            index = bisect.bisect_right(times_2, time) - 1  # the latest sample of the second at or before `time`
+            if index &gt;= 0:
+                result_times.append(time)
+                result_values.append(value - second[index])
+        return result_times, result_values
+</code></pre>
+<p>More hooks may follow; the API version goes up when a plugin using one would misbehave on an older must-tui.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

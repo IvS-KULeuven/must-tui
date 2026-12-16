@@ -16,7 +16,7 @@
         <link rel="prev" href="../developer/">
       
       
-        <link rel="next" href="../api/">
+        <link rel="next" href="../plugins/">
       
       
         
@@ -345,6 +345,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../developer/" class="md-nav__link">
         
   
@@ -523,6 +550,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mission plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -674,15 +728,24 @@
 <li><code>MUST_LINK_BASE_URL</code>: Base URL of the MUST link server.</li>
 <li><code>MUST_LINK_USERNAME</code>: Username used for authentication.</li>
 <li><code>MUST_LINK_PASSWORD</code>: Password used for authentication.</li>
+<li><code>MUST_TUI_MISSION</code>: The mission to use from the config file's <code>missions</code> (like <code>--mission</code>).</li>
+<li><code>MUST_TUI_DATA_PROVIDER</code>: Overrides the MUST link data provider of the selected mission.</li>
+<li><code>MUST_TUI_PLUGIN</code>: Overrides the selected mission's plugin; empty for no plugin (see <a href="../plugins/">Mission plugins</a>).</li>
+<li><code>MUST_TUI_MIB_SOURCE</code>: Replaces where the selected mission's MIB comes from; several sources are separated by <code>;</code>
+  (see <a href="../user/#mib">MIB</a>).</li>
 <li><code>VERBOSE_DEBUG</code>: Optional debug toggle (<code>1</code> enables verbose debug logs).</li>
 <li><code>XDG_CACHE_HOME</code>: Root directory for cache files.</li>
+<li><code>XDG_CONFIG_HOME</code>: Root directory for the config file (default <code>~/.config</code>).</li>
 </ul>
 <p><code>XDG</code> stands for <strong>Cross-Desktop Group</strong>. <code>XDG_CACHE_HOME</code> is part of the XDG Base Directory Specification, which defines standard locations for user-specific files such as cache, configuration, and data.</p>
 <h2 id="resolution-behavior">Resolution behavior<a class="headerlink" href="#resolution-behavior" title="Permanent link">&para;</a></h2>
 <p>Credential lookup behavior:</p>
 <ol>
 <li>Read from environment variables.</li>
-<li>If missing, fall back to the config file: the path given with <code>--config</code>, or <code>~/.config/must-tui/config.json</code> by default.</li>
+<li>If missing (or empty), fall back to the config file: the path given with <code>--config</code>, or
+   <code>$XDG_CONFIG_HOME/must-tui/config.json</code> (<code>~/.config/must-tui/config.json</code> by default). With a <code>missions</code>
+   section, the selected mission's own value is used first, then the top-level one (see
+   <a href="../user/#missions">Missions</a>).</li>
 </ol>
 <p>Each value is resolved on its own, so you can, for example, set the password as an environment variable and keep the base URL and username in the config file.</p>
 <p>The config file uses its own lowercase keys, not the environment variable names:</p>
@@ -720,8 +783,10 @@
 <li>If <code>XDG_CACHE_HOME</code> is not set:</li>
 <li><code>~/.cache/must-tui/parameters.sqlite3</code></li>
 </ul>
-<p>The recently used time ranges (the app starts with the most recent one) are saved next to it, in
-<code>time_ranges.json</code>. Deleting that file is harmless: the app then starts with the last day up to now.</p>
+<p>The recently used time ranges (the app starts with the most recent one) are saved per mission, in
+<code>must-tui/&lt;mission&gt;/time_ranges.json</code>; with a config file without <code>missions</code>, next to the database in
+<code>must-tui/time_ranges.json</code>. A MIB downloaded over HTTP(S) is kept in <code>must-tui/mib/&lt;mission&gt;/&lt;hash&gt;/</code>, one directory per source (<code>pcf.dat</code> and
+<code>meta.json</code>). Deleting these files is harmless: the app then starts with the last day up to now.</p>
 <h2 id="example-temporary-shell-session">Example: temporary shell session<a class="headerlink" href="#example-temporary-shell-session" title="Permanent link">&para;</a></h2>
 <pre><code class="language-bash">export MUST_LINK_BASE_URL=&quot;https://must.example.org&quot;
 export MUST_LINK_USERNAME=&quot;flight-user&quot;
@@ -759,7 +824,7 @@ uv run must-tui
 </code></pre>
 <h2 id="quick-checks">Quick checks<a class="headerlink" href="#quick-checks" title="Permanent link">&para;</a></h2>
 <p>Verify variables in the current shell:</p>
-<pre><code class="language-bash">env | grep -E 'MUST_LINK|VERBOSE_DEBUG|XDG_CACHE_HOME'
+<pre><code class="language-bash">env | grep -E 'MUST_LINK|MUST_TUI|VERBOSE_DEBUG|XDG_CACHE_HOME|XDG_CONFIG_HOME'
 </code></pre>
 <p>Check where the cache file should be:</p>
 <pre><code class="language-bash">echo &quot;${XDG_CACHE_HOME:-$HOME/.cache}/must-tui/parameters.sqlite3&quot;

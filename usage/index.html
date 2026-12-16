@@ -16,7 +16,7 @@
         <link rel="prev" href="../user/">
       
       
-        <link rel="next" href="../developer/">
+        <link rel="next" href="../gui/">
       
       
         
@@ -586,6 +586,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../developer/" class="md-nav__link">
         
   
@@ -621,6 +648,33 @@
     
   
     Environment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mission plugins
   
 
     
@@ -960,6 +1014,22 @@ Server data is loaded in the background, so the interface stays responsive. If y
 parameter before the previous one has finished loading, the previous request is cancelled and only
 the latest selection is loaded. A request is abandoned, and reported in a dialog, when the MUST
 server sends no data for 30 seconds; slow transfers that keep receiving data are not interrupted.</p>
+<p>A parameter with many samples (e.g. over a long time range) is fetched in pages; the line above the plot
+shows how many samples have arrived. Press <strong>Escape</strong> to stop: the samples fetched so far are plotted, with a
+warning that the data is incomplete (panning or zooming fetches it again).</p>
+<p>To plot several parameters in one go, narrow the list down (a search, a parameter group, or both) and press
+<strong>Ctrl+T</strong> ("Plot all matches", also in the command palette, <code>Ctrl+P</code>): every parameter in the list is fetched
+and plotted, apart from those already plotted. Up to 3 parameters are fetched from MUST at the same time; the
+line above the plot shows the progress, <strong>Escape</strong> stops, and one notification sums up the result. With more
+than 20 new parameters it asks first, and more than 200 are refused (refine the search). It doesn't work in jump
+mode, where the list isn't filtered. Picking a single parameter meanwhile doesn't cancel it.</p>
+<p>When the parameters you want aren't one search, mark them: with the parameter list focused, <strong>Space</strong> marks the
+highlighted parameter (shown with a ✓, and the list's border counts the marked ones) and moves on to the next;
+Space again unmarks it. Marks stay while you change the search or the group. <strong>Ctrl+Y</strong> ("Plot marked
+parameters", also in the command palette) plots the marked parameters in the order you marked them, the same way
+as Ctrl+T. The marks stay after plotting. More keys while the parameter list has focus (the footer shows them
+then): <strong>a</strong> marks every parameter in the list shown, <strong>c</strong> unmarks those, and <strong>C</strong> (Shift+C) removes all marks,
+also those of parameters not in the list shown ("Clear marks" in the command palette does the same).</p>
 <h3 id="parameter-info">Parameter Info<a class="headerlink" href="#parameter-info" title="Permanent link">&para;</a></h3>
 <p>The upper-centre panel shows technical details read from the <strong>PCF file of the MIB</strong> for the
 selected parameter.</p>
@@ -1226,7 +1296,8 @@ fetches and plots its data for the current time range.</p>
 parameters can be overlaid — each new selection adds a trace without clearing previous ones.
 The title lists every currently plotted parameter (<code>Parameter: X</code> for one, <code>Parameters: X, Y, …</code>
 for several), each one colored to match its trace. The Matplotlib backend shows a real legend
-instead; a legend in the TUI plot can crash the terminal plotting library in some situations, so
+instead, with each parameter's MIB description (PCF_DESCR) after its name when the MIB has one, e.g.
+<code>CFBA1687 – FC2_1_T_CCD_VAL</code>; a legend in the TUI plot can crash the terminal plotting library in some situations, so
 the title's coloring is used there instead.</p>
 <p>To keep the terminal plot fast, each trace is drawn with at most 1000 points. Long series are
 reduced by keeping the minimum and maximum of each time bucket, so spikes and dips remain
@@ -1329,6 +1400,14 @@ regardless of where focus is:</p>
 <td>Maximize the plot and its controls, hiding everything else; press again to restore</td>
 </tr>
 <tr>
+<td><code>Ctrl+T</code></td>
+<td>Plot all parameters in the list: the search result, or the whole group</td>
+</tr>
+<tr>
+<td><code>Ctrl+Y</code></td>
+<td>Plot the marked parameters (Space marks/unmarks one in the parameter list)</td>
+</tr>
+<tr>
 <td><code>Ctrl+J</code></td>
 <td>Toggle between <strong>Filter</strong> and <strong>Jump</strong> search mode</td>
 </tr>
@@ -1366,7 +1445,7 @@ regardless of where focus is:</p>
 </tr>
 </tbody>
 </table>
-<p>Only the first four (<code>F1</code>, <code>Ctrl+Q</code>, <code>Ctrl+L</code>, <code>Ctrl+Z</code>) are shown in the footer, to keep it short;
+<p>Only the first six (<code>F1</code>, <code>Ctrl+Q</code>, <code>Ctrl+L</code>, <code>Ctrl+Z</code>, <code>Ctrl+T</code>, <code>Ctrl+Y</code>) are shown in the footer, to keep it short;
 the rest still work exactly the same, they're just not advertised there. The full table — generated
 from the same bindings the app actually uses, so it can't go out of date — is always available by
 pressing <code>F1</code>.</p>
@@ -1378,7 +1457,8 @@ parameters currently loaded, and how long ago the parameter cache was last refre
 <p>On startup the app shows a loading screen while it:</p>
 <ol>
 <li>Authenticates with the MUST server.</li>
-<li>Loads MIB parameter info from the bundled <code>pcf.dat</code>.</li>
+<li>Loads the mission's MIB parameter info (<code>pcf.dat</code>) from its configured source, see
+   <a href="../user/#mib">MIB</a>.</li>
 <li>Fetches the parameter catalog.</li>
 </ol>
 <p>If authentication fails the app offers the choice to <strong>Abort</strong> or continue in <strong>offline mode</strong>

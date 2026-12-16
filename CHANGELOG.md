@@ -18,9 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pip install 'must-tui[gui]'`). Same configuration, MIB, plugins and recent time ranges as the TUI; pan and zoom
   with the Matplotlib toolbar fetch what the plotted data doesn't cover. See docs/gui.md for what it can't do yet.
 - The GUI shows the selected parameter's metadata from MUST (requested once the selection stays on it), and offers its
-  data range (all of it, or the last hour, day, … up to its last sample) in the *Ranges* menu.
+  data range (all of it, or the last hour, 6 hours, … up to its last sample) in the *Ranges* menu.
 - The GUI has a plugin button (top left): switch to another installed plugin (or none) for the session, as `F10`
   in the TUI, and run the active plugin's commands (also on their keys); the same commands as in the TUI.
+- Marks in the GUI: a checkbox per parameter, `Space`, or the list's right-click menu; *Plot marked* (`Ctrl+M`)
+  plots parameters found with different searches together.
+- *Y range…* sets the plot's Y-axis once to a typed range (pan and zoom change it again; *Auto* fits the data).
+  A Y range zoomed to stays when the same parameters are redrawn (*Points only*, a new time range), and *Home*
+  goes back to the plot as it was after loading the parameters.
+- `F1` (or *Help*) shows the GUI's help, with its keys and the active plugin's commands.
+- The search says which mode it is in: fuzzy matching (Regex unticked) ranks and shows the best 100 ("best 100 of
+  …"), it doesn't filter; an invalid regular expression is shown in red.
 
 ### Log file
 

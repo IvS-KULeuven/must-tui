@@ -23,26 +23,16 @@ VIEW_CHANGE_DEBOUNCE_MS = 300
 """Milliseconds after the last pan/zoom with the toolbar before `view_changed` is emitted."""
 
 
-class PlotToolbar(NavigationToolbar2QT):
-    """Matplotlib's toolbar, whose Home (button and `h` key) also forgets the Y range chosen with pan/zoom."""
-
-    def __init__(self, canvas, plot: PlotCanvas) -> None:
-        self._plot = plot  # before super().__init__(): that binds the buttons to the methods
-        super().__init__(canvas, plot)
-
-    def home(self, *args) -> None:
-        self._plot.reset_view()
-
-
 class PlotCanvas(QWidget):
     """Draws a `PlotModel`; the Matplotlib toolbar pans and zooms it.
 
     After the user changed the time axis (toolbar pan/zoom, home/back/forward), `view_changed` is emitted with the
     range now shown (naive UTC, whole seconds), once the changes stop for `VIEW_CHANGE_DEBOUNCE_MS`.
 
-    The Y range chosen with pan/zoom (`view_ylimits`) stays when the same parameters are drawn again (Points only,
-    a reload for a new time range); it goes back to automatic with Home, or when other parameters are plotted.
-    A Y range in the model (`PlotModel.ylimits`) wins over it.
+    The Y range chosen with pan/zoom or `set_y_range()` (`view_ylimits`) stays when the same parameters are drawn
+    again (Points only, a reload for a new time range); `auto_y_range()` or plotting other parameters makes it
+    automatic again. The toolbar itself works as Matplotlib's always does. A Y range in the model
+    (`PlotModel.ylimits`, which the GUI doesn't set) would win over it.
     """
 
     view_changed = Signal(object)
@@ -58,7 +48,8 @@ class PlotCanvas(QWidget):
         self.view_ylimits: tuple[float, float] | None = None
         """The Y range chosen with the toolbar, for the plotted parameters `_view_names`; `None`: automatic."""
         self._view_names: list[str] = []
-        self.toolbar = PlotToolbar(self.canvas, self)
+        self._drawn_names: list[str] | None = None
+        self.toolbar = NavigationToolbar2QT(self.canvas, self)
         # Matplotlib's icons are 24 px, in a 39 px toolbar: far bigger and bolder than the rest of the window. As high
         # as the text, the buttons are as high as the other buttons (and the lines as thin as the text's).
         icon = self.fontMetrics().height()
@@ -81,9 +72,16 @@ class PlotCanvas(QWidget):
         self.draw_model()
 
     def draw_model(self) -> None:
-        """Draw every series of the model, its title and limits; resets the toolbar's view history."""
+        """Draw every series of the model, its title and limits.
+
+        Other parameters than at the last draw: a new plot, so the toolbar's view history starts again (Home goes
+        to the plot as drawn now). The same parameters (Points only, a reload after pan/zoom): the history stays.
+        """
 
         axes = self.axes
+        names = self.model.names()
+        new_plot = names != self._drawn_names
+        self._drawn_names = names
         self._drawing = True
         try:
             axes.clear()
@@ -114,8 +112,15 @@ class PlotCanvas(QWidget):
         # Axes.clear() replaces the axes' callback registry: connect again.
         axes.callbacks.connect("xlim_changed", self._xlim_changed)
         axes.callbacks.connect("ylim_changed", self._ylim_changed)
-        self.toolbar.update()  # the toolbar's home view is what was just drawn
+        if new_plot:
+            self.new_home()
         self.canvas.draw_idle()
+
+    def new_home(self) -> None:
+        """Start the toolbar's view history again: Home then goes to the view shown when the user first pans or
+        zooms (Matplotlib pushes it then). For a new plot, or a time range the user set (not by pan/zoom)."""
+
+        self.toolbar.update()
 
     def _window_text_points(self) -> float:
         """The window's font size (Qt, in logical pixels) as Matplotlib points at the figure's dpi.
@@ -138,12 +143,24 @@ class PlotCanvas(QWidget):
         )
         return TimeRange(start, end)
 
-    def reset_view(self) -> None:
-        """Home: the time range in the model, the Y range automatic again."""
+    def set_y_range(self, low: float, high: float) -> None:
+        """Show Y from `low` to `high`, as a zoom would: the toolbar's Back goes back to the view before."""
 
-        self._debounce.stop()  # a pan just before: not a view change any more
-        self.view_ylimits = None
-        self.draw_model()
+        self.toolbar.push_current()  # the view before (also the home view, when nothing was pushed yet)
+        self.axes.set_ylim(low, high)  # -> _ylim_changed: view_ylimits
+        self.toolbar.push_current()
+        self.canvas.draw_idle()
+
+    def auto_y_range(self) -> None:
+        """Fit the Y-axis to the plotted data again (the time axis stays); Back goes back to the view before."""
+
+        self.toolbar.push_current()
+        self.axes.relim()
+        self.axes.set_autoscaley_on(True)  # set_ylim() (a zoom, a typed range) switched it off
+        self.axes.autoscale_view(scalex=False)
+        self.view_ylimits = None  # not kept: a reload for another time range fits its data again
+        self.toolbar.push_current()
+        self.canvas.draw_idle()
 
     def _xlim_changed(self, _axes) -> None:
         if not self._drawing:

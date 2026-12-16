@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from must_tui.catalog import ParameterCatalog
+from must_tui.gui.dialogs import AUTO, YRangeDialog
 from must_tui.datetimes import TimeRange, format_datetime, naive_utc, parse_datetime
 from must_tui.fetching import Fetcher
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async
@@ -380,6 +381,10 @@ class MainWindow(QMainWindow):
         self.range_button.setMenu(self.range_menu)
         self.points_box = QCheckBox("Points only")
         self.points_box.toggled.connect(self._points_only_changed)
+        self.y_range_button = QPushButton("Y range…")
+        self.y_range_button.setToolTip("Set the Y-axis range (pan and zoom change it again), or fit it to the data")
+        self.y_range_button.clicked.connect(self.open_y_range_dialog)
+        self._y_range_dialog: YRangeDialog | None = None
         clear_button = QPushButton("Clear plot")
         clear_button.clicked.connect(self.clear_plot)
         self.help_button = QPushButton("Help")
@@ -396,6 +401,7 @@ class MainWindow(QMainWindow):
         time_row.addWidget(self.range_button)
         time_row.addStretch(1)
         time_row.addWidget(self.points_box)
+        time_row.addWidget(self.y_range_button)
         time_row.addWidget(clear_button)
         time_row.addWidget(self.help_button)
 
@@ -899,6 +905,7 @@ class MainWindow(QMainWindow):
         self.plot_model.xlimits = (time_range.start, time_range.end)
         if not from_navigation:
             self.plot_canvas.draw_model()
+            self.plot_canvas.new_home()  # a time range set by the user: Home returns to it, not to an older one
         if not self.plot_model.covers(time_range):
             self._run("reload", self._reload(), exclusive=True)
 
@@ -1062,6 +1069,34 @@ class MainWindow(QMainWindow):
         self.plot_model.clear()
         self.plot_canvas.draw_model()
         self._render_info()
+
+    # --- Y range -------------------------------------------------------------------------------------------
+
+    def open_y_range_dialog(self) -> None:
+        """Set the Y range once (like typing a time range), prefilled with the Y range shown now."""
+
+        if self._y_range_dialog is not None and self._y_range_dialog.isVisible():
+            self._y_range_dialog.raise_()
+            return
+        current = tuple(self.plot_canvas.axes.get_ylim()) if self.plot_model.series else None
+        dialog = YRangeDialog(current, self.set_y_range, self)
+
+        def finished(_result: int) -> None:
+            if self._y_range_dialog is dialog:
+                self._y_range_dialog = None
+            dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        self._y_range_dialog = dialog
+        dialog.open()
+
+    def set_y_range(self, limits: tuple[float, float] | str) -> None:
+        """Show Y from low to high (`limits`), or fit it to the data again (`AUTO`)."""
+
+        if limits == AUTO:
+            self.plot_canvas.auto_y_range()
+        else:
+            self.plot_canvas.set_y_range(*limits)
 
     def _points_only_changed(self, checked: bool) -> None:
         self.plot_canvas.points_only = checked

@@ -2,7 +2,9 @@
 
 `must-gui` opens a window to search the parameters and plot them: the same parameters, MIB, plugins, configuration
 and recent time ranges as `must-tui`, in a Qt window instead of the terminal. It's new and doesn't do everything the
-TUI does yet (see below).
+TUI does yet (see below). Press `F1` (or *Help*) in the window for the in-app help.
+
+![must-gui screenshot](images/mustapp-gui.png)
 
 ## Installing
 
@@ -52,8 +54,13 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
   data (all of it, or the last hour, 6 hours, … up to its last sample, from MUST's metadata) and the recent ranges.
 - **Pan and zoom** with the plot's toolbar (the arrows-cross and the magnifier). The new range goes into the
   time range fields, and what the fetched data doesn't cover is fetched again. The Y range you zoomed or panned to
-  stays while the same parameters are plotted (*Points only*, a new time range); *Home* makes it automatic again,
-  as does plotting other parameters or clearing the plot.
+  stays while the same parameters are plotted (*Points only*, a new time range); plotting other parameters or
+  clearing the plot fits it to the data again. *Home* goes back to the plot as it was after the parameters were
+  loaded (or after you set a time range yourself), whatever you zoomed, panned or typed since; the time range
+  fields follow.
+- **Y range**: *Y range…* sets the Y-axis to a range you type (prefilled with the range shown), once, as a zoom
+  would: pan and zoom change it again, and the toolbar's *Back* returns to the view before. *Auto* in the same
+  dialog fits the Y-axis to the data. Unlike the TUI's Y lock, it isn't kept for other parameters.
 - **Stop** (or Esc) stops fetching; what arrived until then is plotted.
 - **Plugins**: the button in the top left corner shows the active plugin (*No plugin* without one); its *Use
   plugin* switches to another installed plugin (or none) until `must-gui` stops, as
@@ -66,4 +73,4 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
 ## Not in the GUI yet
 
 Refreshing the
-MIB or the parameter catalog (both are refreshed by `must-tui`), a locked Y range, and `--plot` at startup.
+MIB or the parameter catalog (both are refreshed by `must-tui`), and `--plot` at startup.

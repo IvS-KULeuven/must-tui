@@ -53,8 +53,13 @@ plots them; the marks stay until you clear them or must-gui stops.
 The toolbar above the plot is Matplotlib's: **pan** (the arrows-cross) and **zoom** (the magnifier) with the mouse,
 **home**, **back** and **forward** through the views, and **save** the figure. After panning or zooming, the new
 range goes into the time range fields, and what the fetched data doesn't cover is fetched. The Y range you zoomed
-or panned to stays while the same parameters are plotted (Points only, a new time range); **home** makes it
-automatic again, as does plotting other parameters or clearing the plot.
+or panned to stays while the same parameters are plotted (Points only, a new time range); plotting other
+parameters or clearing the plot fits it to the data again. **home** goes back to the plot as it was after the
+parameters were loaded (or after you set a time range yourself); the time range fields follow.
+
+**Y range…** sets the Y-axis to a range you type (prefilled with the range shown), once, as a zoom would: pan and
+zoom change it again, and **back** returns to the view before. **Auto** in the same dialog fits the Y-axis to the
+data.
 
 ## Plugins
 

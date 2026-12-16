@@ -983,11 +983,137 @@ def test_the_y_range_chosen_with_the_toolbar_stays_for_the_same_parameters(monke
         await window._tasks["reload"]
         assert canvas.axes.get_ylim() == (2.0, 3.0)
 
-        canvas.toolbar._actions["home"].trigger()  # the Home button: automatic again
+        window.set_y_range("auto")  # the Y range dialog's Auto
         assert canvas.view_ylimits is None and canvas.axes.get_ylim() == auto
 
         canvas.axes.set_ylim(2.0, 3.0)
         await window.plot_parameters(["TEMP_B"])  # other parameters: automatic, TEMP_B may lie outside it
         assert canvas.view_ylimits is None and canvas.axes.get_ylim() != (2.0, 3.0)
+
+    _run(qt_app, test)
+
+
+def test_the_y_range_dialog_sets_the_range_once_and_the_toolbar_works_as_usual(monkeypatch, qt_app):
+    """User: no lock; set the Y range once, like the time range; Matplotlib's buttons work as they always do."""
+
+    from must_tui.gui.dialogs import YRangeDialog
+
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        window.time_range = DAY
+        canvas = window.plot_canvas
+        window.y_range_button.click()  # nothing plotted: empty fields
+        dialog = window.findChild(YRangeDialog)
+        assert dialog.isVisible() and dialog.low_edit.text() == "" and dialog.high_edit.text() == ""
+        dialog.reject()
+
+        await window.plot_parameters(["TEMP_A"])
+        auto = canvas.axes.get_ylim()
+        window.open_y_range_dialog()  # prefilled with what is shown
+        dialog = window._y_range_dialog
+        assert (float(dialog.low_edit.text()), float(dialog.high_edit.text())) == pytest.approx(auto, rel=1e-5)
+
+        dialog.high_edit.setText("-10")  # refused, the dialog stays
+        dialog.apply_button.click()
+        assert dialog.isVisible() and "less than" in dialog.error_label.text()
+
+        dialog.low_edit.setText("-5")
+        dialog.high_edit.setText("50")
+        dialog.apply_button.click()
+        assert not dialog.isVisible() and canvas.axes.get_ylim() == (-5.0, 50.0)
+        window.points_box.setChecked(True)  # a redraw of the same parameter keeps it, as a zoom
+        assert canvas.axes.get_ylim() == (-5.0, 50.0)
+
+        canvas.axes.set_ylim(0.0, 9.0)  # zooming changes it again, as usual
+        assert canvas.view_ylimits == (0.0, 9.0)
+
+        window.set_y_range((-5.0, 50.0))
+        canvas.toolbar.back()  # the toolbar's Back: the view before
+        assert canvas.axes.get_ylim() == (0.0, 9.0)
+
+        window.set_y_range("auto")  # Auto: fitted to the data, the time axis stays
+        xlim = canvas.axes.get_xlim()
+        assert canvas.axes.get_ylim() == pytest.approx(auto) and canvas.axes.get_xlim() == xlim
+        await window.plot_parameters(["TEMP_B"])
+        assert canvas.view_ylimits is None and window.plot_model.ylimits is None  # no lock anywhere
+
+    _run(qt_app, test)
+
+
+async def _drag(canvas, start, end):
+    """Drag the mouse over the plot, from and to fractions of its size (the toolbar's pan or zoom mode)."""
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    widget = canvas.canvas
+    a = QPoint(int(widget.width() * start[0]), int(widget.height() * start[1]))
+    b = QPoint(int(widget.width() * end[0]), int(widget.height() * end[1]))
+    QTest.mousePress(widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, a)
+    for step in range(1, 6):
+        QTest.mouseMove(widget, a + (b - a) * (step / 5))
+        await asyncio.sleep(0.01)
+    QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, b)
+
+
+async def _settle(window):
+    """Wait for the debounced view change and the reload it may start."""
+
+    await asyncio.sleep(0.45)
+    for name in ("reload", "plot"):
+        if name in window._tasks:
+            await asyncio.wait([window._tasks[name]])
+
+
+def test_home_goes_back_to_the_plot_as_loaded_after_zoom_redraws_pan_and_y_range(monkeypatch, qt_app):
+    """User: after playing with ranges, Home didn't go back to the plot as it was after loading the parameters
+    (every redraw started the toolbar's history again)."""
+
+    _fake_must(monkeypatch)
+
+    def view(canvas):
+        """x-limits (days) and y-limits, flat (pytest.approx doesn't take nested tuples)."""
+
+        return (*canvas.axes.get_xlim(), *canvas.axes.get_ylim())
+
+    async def test(window):
+        window.show()
+        window.resize(1200, 800)
+        window.set_time_range(DAY)
+        await window.plot_parameters(["TEMP_A"])
+        canvas, toolbar = window.plot_canvas, window.plot_canvas.toolbar
+        original = view(canvas)
+
+        toolbar.zoom()
+        await _drag(canvas, (0.3, 0.3), (0.6, 0.6))
+        await _settle(window)
+        toolbar.zoom()
+        zoomed = view(canvas)
+        assert zoomed != original
+        window.points_box.setChecked(True)  # a redraw (the time axis rounded to whole seconds: the time range)
+        assert view(canvas) == pytest.approx(zoomed, abs=2 / 86400)
+        toolbar.pan()
+        await _drag(canvas, (0.5, 0.5), (0.3, 0.4))
+        await _settle(window)  # a reload for the new time range, and a redraw
+        toolbar.pan()
+        window.set_y_range((-100.0, 100.0))
+        toolbar.back()  # Back: the view before the typed Y range
+        assert view(canvas)[2:] != (-100.0, 100.0)
+
+        toolbar.home()
+        await _settle(window)
+        assert view(canvas) == pytest.approx(original)
+        assert window.time_range == DAY  # the time range fields follow
+
+        await window.plot_parameters(["TEMP_B"])  # other parameters: a new plot, Home goes to it
+        loaded = view(canvas)
+        toolbar.zoom()
+        await _drag(canvas, (0.2, 0.2), (0.4, 0.4))
+        await _settle(window)
+        toolbar.zoom()
+        toolbar.home()
+        await _settle(window)
+        assert view(canvas) == pytest.approx(loaded)
 
     _run(qt_app, test)

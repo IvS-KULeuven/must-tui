@@ -165,7 +165,7 @@ The methods can be called from either kind of command. `select_parameter()`, `se
 
 The same commands work in the GUI (`must-gui`), in the menu of its plugin button, top left (with the help as tooltip). There:
 
-- a key is refused when it is the GUI's own (`F1`, `Ctrl+Q`, `Ctrl+F`, `Ctrl+M`) or a text field's editing key (`Ctrl+A`, `Ctrl+C`,
+- a key is refused when it is the GUI's own (`F1`, `Ctrl+Q`, `Ctrl+F`, `Ctrl+M`, `Ctrl+S`) or a text field's editing key (`Ctrl+A`, `Ctrl+C`,
   `Ctrl+V`, `Ctrl+X`, `Ctrl+Y`, `Ctrl+Z`); a key the TUI refuses but the GUI doesn't (e.g. `Ctrl+T`) works there;
 - `selected_parameter` is the parameter in the info panel (the list's current one), not only one picked with Enter;
 - `show_markdown()` opens a window of its own, so the other methods don't raise `RuntimeError` meanwhile;

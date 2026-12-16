@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Saving plot data
+
+- `Ctrl+S` in the TUI (also in the command palette) and *Save CSV…* (`Ctrl+S`) in the GUI save the plotted
+  parameters' samples to a CSV file, one row per sample (`time_utc,parameter,value`, UTC): by default all samples
+  fetched for the plot, at full resolution; optionally each parameter's full data range on MUST, fetched again for
+  the file (with a warning; `Escape` stops it). The next save proposes the same folder, until the app stops. A
+  plugin command can no longer use `Ctrl+S`.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added

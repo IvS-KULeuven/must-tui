@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -1115,5 +1116,83 @@ def test_home_goes_back_to_the_plot_as_loaded_after_zoom_redraws_pan_and_y_range
         toolbar.home()
         await _settle(window)
         assert view(canvas) == pytest.approx(loaded)
+
+    _run(qt_app, test)
+
+
+def test_save_csv_saves_the_fetched_samples_or_each_parameters_full_range(monkeypatch, qt_app, tmp_path):
+    import csv
+
+    import must_tui.csv_export as csv_export
+    from must_tui.gui.dialogs import SaveDataDialog
+
+    requests, _ = _fake_must(monkeypatch)
+    answers = []
+
+    async def fake_ask(_title, _question):
+        return answers.pop(0)
+
+    async def fake_metadata(_ctx, name):
+        return [{"provider": "PLATO", "first-sample": "2025-09-01 00:00:00", "last-sample": "2025-09-03 00:00:00"}]
+
+    monkeypatch.setattr(csv_export, "get_parameter_metadata", fake_metadata)
+
+    def rows(path):
+        with open(path, newline="") as file:
+            return list(csv.reader(file))
+
+    async def test(window):
+        monkeypatch.setattr(window, "ask", fake_ask)
+        window.time_range = DAY
+        window.open_save_dialog()  # nothing plotted
+        assert window.findChild(SaveDataDialog) is None and "Nothing is plotted" in window.statusBar().currentMessage()
+
+        await window.plot_parameters(["TEMP_A", "TEMP_B"])
+        window.open_save_dialog()
+        dialog = window._save_dialog
+        name = "TEMP_A_TEMP_B_2025-10-01T0000_2025-10-02T0000.csv"
+        assert dialog.path_edit.text() == str(Path.cwd() / name)  # a fresh start: the current folder
+        assert "the 20 samples of the 2 plotted" in dialog.findChildren(window_module.QLabel)[1].text()
+        assert dialog.full_range_box.isEnabled() and not dialog.full_range_box.isChecked()
+        dialog.full_range_box.setChecked(True)
+        assert not dialog.warning_label.isHidden()  # the warning shows while ticked
+        dialog.full_range_box.setChecked(False)
+
+        path = tmp_path / "plot.csv"
+        dialog.path_edit.setText(str(path))
+        dialog.save_button.click()  # the default: the fetched samples, no request
+        await window._tasks["save"]
+        saved = rows(path)
+        assert saved[0] == ["time_utc", "parameter", "value"] and len(saved) == 21
+        assert saved[1] == ["2025-10-01T00:00:00.000", "TEMP_A", "0.0"]
+        assert window.statusBar().currentMessage() == f"Saved 20 samples of 2 parameter(s) to {path}."
+        window.open_save_dialog()  # next time: the folder of the last file saved, in this session
+        assert window._save_dialog.path_edit.text() == str(tmp_path.resolve() / name)
+        window._save_dialog.reject()
+
+        assert await window.save_csv(str(tmp_path)) is None  # a directory
+        answers.append(False)  # exists: not overwritten
+        assert await window.save_csv(str(path)) is None and len(rows(path)) == 21
+
+        before = len(requests)
+        answers.append(True)
+        summary = await window.save_csv(str(path), full_range=True)  # each parameter's whole range, fetched again
+        assert sorted(requests[before:]) == [("TEMP_A", "2025-09-01 00:00:00", "2025-09-03 00:00:00"),
+                                             ("TEMP_B", "2025-09-01 00:00:00", "2025-09-03 00:00:00")]
+        assert summary.severity == "information" and rows(path)[1][0] == "2025-09-01T00:00:00.000"
+        assert window.plot_model.names() == ["TEMP_A", "TEMP_B"]  # the plot didn't change
+        assert len(window.plot_model.series[0].timestamps) == 10
+
+    _run(qt_app, test)
+
+
+def test_offline_the_full_range_can_not_be_chosen(monkeypatch, qt_app):
+    _fake_must(monkeypatch, authenticated=False)
+
+    async def test(window):
+        window.plot_model.add("TEMP_A", [dt.datetime(2025, 10, 1)], [1.0], DAY)
+        window.open_save_dialog()
+        assert not window._save_dialog.full_range_box.isEnabled()
+        assert Path(window._save_dialog.path_edit.text()).parent == Path.cwd()  # a new window: not remembered
 
     _run(qt_app, test)

@@ -10,6 +10,7 @@ import pytest
 UI_FREE_MODULES = [
     "catalog",
     "config_init",
+    "csv_export",
     "datetimes",
     "fetching",
     "generic_plugin",

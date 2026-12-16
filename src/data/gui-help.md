@@ -30,6 +30,12 @@ many samples are plotted.
   in red when something is missing.
 - **Stop** (or `Esc`) stops fetching; what arrived until then is plotted.
 - **Points only** draws the samples without lines; **Clear plot** removes everything.
+- **Save CSV…** (`Ctrl+S`) saves the plotted parameters' samples to a CSV file, one row per sample:
+  `time_utc,parameter,value` (UTC, ISO 8601). By default all samples fetched for the plot, also those outside
+  the time range shown. Tick "Fetch the full data range of each parameter from MUST instead" to fetch each
+  parameter's whole data range (first to last sample) for the file: that can take long, `Esc` stops it (what
+  arrived is saved). It asks before overwriting a file. It proposes the folder of the last file saved while
+  must-gui runs, at first the current folder.
 
 ## Marks
 

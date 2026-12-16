@@ -14,6 +14,7 @@ import importlib.resources
 import inspect
 import re
 from collections.abc import Callable, Coroutine
+from pathlib import Path
 from typing import Any
 
 from egse.log import logging
@@ -41,7 +42,8 @@ from PySide6.QtWidgets import (
 )
 
 from must_tui.catalog import ParameterCatalog
-from must_tui.gui.dialogs import AUTO, YRangeDialog
+from must_tui.csv_export import default_file_name, export_data, fetch_full_ranges, save_summary, write_csv
+from must_tui.gui.dialogs import AUTO, SaveDataDialog, YRangeDialog
 from must_tui.datetimes import TimeRange, format_datetime, naive_utc, parse_datetime
 from must_tui.fetching import Fetcher
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async
@@ -94,6 +96,7 @@ WINDOW_KEYS = [
     ("F1", "show_help", "This help"),
     ("Ctrl+F", "focus_search", "Go to the search field"),
     ("Ctrl+M", "plot_marked", "Plot the marked parameters"),
+    ("Ctrl+S", "open_save_dialog", "Save the plotted data as CSV"),
     ("Esc", "stop_fetching", "Stop fetching (what arrived is plotted)"),
     ("Ctrl+Q", "close", "Quit"),
 ]
@@ -231,6 +234,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.profile = profile
         self.offline = False
+        self.save_directory: Path | None = None
+        """The folder of the last CSV file saved in this session (`None`: the current folder). Never stored: each
+        start begins in the current folder again."""
         self.plugin: LoadedPlugin | None = None
         self.mib = MibLoadResult()
         self.catalog = ParameterCatalog()
@@ -385,6 +391,10 @@ class MainWindow(QMainWindow):
         self.y_range_button.setToolTip("Set the Y-axis range (pan and zoom change it again), or fit it to the data")
         self.y_range_button.clicked.connect(self.open_y_range_dialog)
         self._y_range_dialog: YRangeDialog | None = None
+        self.save_button = QPushButton("Save CSV…")
+        self.save_button.setToolTip("Save the plotted data as a CSV file (Ctrl+S)")
+        self.save_button.clicked.connect(self.open_save_dialog)
+        self._save_dialog: SaveDataDialog | None = None
         clear_button = QPushButton("Clear plot")
         clear_button.clicked.connect(self.clear_plot)
         self.help_button = QPushButton("Help")
@@ -402,6 +412,7 @@ class MainWindow(QMainWindow):
         time_row.addStretch(1)
         time_row.addWidget(self.points_box)
         time_row.addWidget(self.y_range_button)
+        time_row.addWidget(self.save_button)
         time_row.addWidget(clear_button)
         time_row.addWidget(self.help_button)
 
@@ -1069,6 +1080,68 @@ class MainWindow(QMainWindow):
         self.plot_model.clear()
         self.plot_canvas.draw_model()
         self._render_info()
+
+    # --- saving as CSV --------------------------------------------------------------------------------------------
+
+    def open_save_dialog(self) -> None:
+        """Ask where to save the plotted data, and whether to fetch each parameter's full data range for it."""
+
+        names = self.plot_model.names()
+        if not names:
+            self._message("Nothing is plotted: there is no data to save.")
+            return
+        if self._save_dialog is not None and self._save_dialog.isVisible():
+            self._save_dialog.raise_()
+            return
+        default_path = str((self.save_directory or Path.cwd()) / default_file_name(names, self.time_range))
+        samples = export_data(self.plot_model.series).count
+        can_fetch = not self.offline and self.fetcher.ctx.authenticated
+        dialog = SaveDataDialog(default_path, samples, len(names), can_fetch,
+                                lambda path, full: self._run("save", self.save_csv(path, full), exclusive=True), self)
+
+        def finished(_result: int) -> None:
+            if self._save_dialog is dialog:
+                self._save_dialog = None
+            dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        self._save_dialog = dialog
+        dialog.open()
+
+    async def save_csv(self, path: str, full_range: bool = False) -> Summary | None:
+        """Save the plotted parameters' samples to `path` (see `csv_export`): those fetched for the plot, or with
+        `full_range` each parameter's whole data range, fetched from MUST again."""
+
+        target = Path(path).expanduser()
+        if target.is_dir():
+            self._message(f"{target} is a directory: enter a file name.", "warning")
+            return None
+        if target.exists() and not await self.ask("Overwrite?", f"{target} exists. Overwrite it?"):
+            return None
+        names = self.plot_model.names()
+        left_out: dict[str, str] = {}
+        incomplete: list[str] = []
+        if full_range:
+            with self.fetcher.stoppable(f"Fetching the full data range of {len(names)} parameter(s)…") as (
+                stop, set_progress
+            ):
+                fetched = await fetch_full_ranges(self.fetcher, names, stop, set_progress)
+            data, left_out, incomplete = fetched.data, fetched.left_out, fetched.incomplete
+        else:
+            data = export_data(self.plot_model.series)
+        if not data.count:
+            self._message("No samples to save" + (f" ({'; '.join(f'{n}: {w}' for n, w in left_out.items())})."
+                                                   if left_out else "."), "warning")
+            return None
+        try:
+            rows = await asyncio.to_thread(write_csv, target, data)
+        except OSError as exc:
+            self._message(f"Saving {target} failed: {exc}", "warning")
+            return None
+        self.save_directory = target.resolve().parent  # proposed next time, in this session
+        summary = save_summary(target, rows, len(data.samples), left_out, incomplete)
+        self._message(summary.message, summary.severity)
+        return summary
 
     # --- Y range -------------------------------------------------------------------------------------------
 

@@ -35,6 +35,13 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
   hour/6 hours/…/30 days of that parameter's data (up to its last sample), or one of the 10 most
   recently used ranges. The app starts with the range you used last (the last day up to now
   the very first time).
+- `Ctrl+S` (or "Save plotted data as CSV" in the command palette) saves the plotted parameters'
+  samples to a CSV file, one row per sample: `time_utc,parameter,value` (UTC, ISO 8601). By default
+  all samples fetched for the plot, also those outside the time range shown, at full resolution (the
+  plot itself draws fewer points). Tick "Fetch the full data range from MUST instead" to fetch each
+  parameter's whole data range (first to last sample) again for the file: that can take long,
+  `Escape` stops it (what arrived is saved). It asks before overwriting a file. It proposes the
+  folder of the last file saved while the app runs, at first the current folder.
 - The Y-axis auto-scales by default. The **Y Range** button sets an explicit Min/Max, or goes back
   to auto-scaling; a locked range stays in effect until you choose Auto again.
 - The plot marker style can be cycled through four options (Braille, Standard Definition, High

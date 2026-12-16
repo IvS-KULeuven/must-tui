@@ -255,6 +255,28 @@ Use the **Clear Plot** button (or press `Ctrl+L`) to reset the plot.
 The plot marker style can be cycled through four options (Braille, Standard Definition, High
 Definition, Dot) with `F3`.
 
+### Saving the plotted data as CSV
+
+`Ctrl+S` (or "Save plotted data as CSV" in the command palette, `Ctrl+P`) saves the plotted parameters'
+samples to a CSV file. The dialog proposes a file name made of the parameter names and the time range, in the
+current directory, or after a save in the folder of the last file saved (only while the app runs: each start
+begins in the current directory again); you can type another path (`~` works).
+
+The file has one row per sample: `time_utc,parameter,value`, the time in ISO 8601, UTC, with
+milliseconds (e.g. `2026-12-14T08:57:34.123`), the rows per parameter and by time. One row per sample
+rather than a column per parameter, since each parameter has its own timestamps.
+
+- By default it saves all samples fetched for the plot, also those outside the time range shown, at full
+  resolution (the TUI plot draws at most 1,000 points per parameter, the file has them all). Nothing is
+  asked from MUST.
+- Ticked, "Fetch the full data range from MUST instead" fetches each parameter's whole data range again
+  (from its first to its last sample, from MUST's metadata; a derived parameter: the span of its inputs'
+  ranges) and saves that, without changing the plot. That can be millions of samples and take minutes;
+  `Escape` stops it, and what arrived until then is saved, with a warning that it's incomplete. Not
+  available offline.
+
+It asks before overwriting an existing file.
+
 ---
 
 ## Pan and Zoom in the Plot
@@ -312,6 +334,7 @@ regardless of where focus is:
 | `Ctrl+Z` | Maximize the plot and its controls, hiding everything else; press again to restore |
 | `Ctrl+T` | Plot all parameters in the list: the search result, or the whole group |
 | `Ctrl+Y` | Plot the marked parameters (Space marks/unmarks one in the parameter list) |
+| `Ctrl+S` | Save the plotted data as CSV (see [Saving the plotted data as CSV](#saving-the-plotted-data-as-csv)) |
 | `Ctrl+J` | Toggle between **Filter** and **Jump** search mode |
 | `F2` | Toggle plot backend between TUI (built-in) and Matplotlib |
 | `F3` | Cycle plot marker style (Braille → SD → HD → Dot) |

@@ -353,3 +353,39 @@ PluginDialog > Vertical {
         align: center middle;
     }
 }
+
+SaveDataDialog {
+    align: center middle;
+}
+
+SaveDataDialog > Vertical {
+    border: thick $primary 50%;
+    width: 80%;
+    min-width: 66;
+    max-height: 100%;
+    height: auto;
+    background: $boost;
+    padding: 0 1;
+
+    #lbl-save-title {
+        text-style: bold;
+    }
+
+    Label {
+        width: 1fr;
+    }
+
+    #lbl-save-warning, #lbl-save-error {
+        color: $error;
+    }
+
+    Horizontal {
+        height: auto;
+        margin-top: 1;
+        align: right middle;
+    }
+
+    Button {
+        margin-left: 1;
+    }
+}

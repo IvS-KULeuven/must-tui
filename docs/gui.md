@@ -67,6 +67,11 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
   `F10` does in the TUI; to use one by default, set `"plugin"` in the mission's configuration (see
   [Mission plugins](plugins.md)). The active plugin's commands are in the button's menu too, on their keys (see
   [Commands](plugins.md#commands)).
+- **Save CSV…** (`Ctrl+S`): saves the plotted parameters' samples to a CSV file, as in the TUI (see
+  [Saving the plotted data as CSV](usage.md#saving-the-plotted-data-as-csv) for the format): by default all
+  samples fetched for the plot; ticked, each parameter's full data range, fetched from MUST again for the file
+  (with a warning: it can take long; `Esc` stops it). *Browse…* picks the file; it asks before overwriting. It
+  proposes the folder of the last file saved while `must-gui` runs, at first the current folder.
 - **Help**: `F1` or the *Help* button: what this page says, the keys, and the active plugin's commands.
 - `Ctrl+Q` quits.
 

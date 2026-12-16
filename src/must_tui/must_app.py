@@ -38,6 +38,7 @@ from must_tui.dialogs import (
     MibInfoDialog,
     PluginDialog,
     PluginMarkdownDialog,
+    SaveDataDialog,
     TimeRangeDialog,
     WarningDialog,
     YAxisRangeDialog,
@@ -64,6 +65,7 @@ from must_tui.plugins import (
 from must_tui.catalog import ParameterCatalog
 from must_tui.plot_model import MAX_PLOT_MATCHES, PLOT_MATCHES_CONFIRM  # noqa: F401 (module globals, patched by tests)
 from must_tui.plot_model import PlotModel, merge_reload, plot_summary, reload_outcome
+from must_tui.csv_export import default_file_name, export_data, fetch_full_ranges, save_summary, write_csv
 from must_tui.fetching import MAX_PARALLEL_FETCHES, Fetcher  # noqa: F401 -- also imported from here
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
@@ -790,6 +792,7 @@ class MUSTApp(App[None]):
         Binding("ctrl+z", "toggle_plot_maximized", "Maximize plot"),
         Binding("ctrl+t", "plot_matches", "Plot all matches"),
         Binding("ctrl+y", "plot_marked", "Plot marked"),
+        Binding("ctrl+s", "save_data", "Save plotted data as CSV", show=False),
         # Not shown in the footer, to keep it short -- all still work as keys everywhere, and are listed in
         # the Help dialog (F1).
         Binding("ctrl+j", "toggle_jump", "Toggle Jump Mode", show=False),
@@ -972,6 +975,9 @@ class MUSTApp(App[None]):
             mission=None if self.profile.legacy else self.profile.name
         )
         self.offline_mode = False
+        self.save_directory: Path | None = None
+        """The folder of the last CSV file saved in this session (`None`: the current folder). Never stored: each
+        start begins in the current folder again."""
         self.pars: dict[str, dict] = {}
         self.catalog = ParameterCatalog()
         """The parameters offered: MUST's catalog, described by the MIB, plus derived ones; groups and marks."""
@@ -1425,6 +1431,69 @@ class MUSTApp(App[None]):
             self.notify("No parameters are marked: Space in the parameter list marks one.", title="Plot")
             return
         self.plot_parameters(list(self.catalog.marked))
+
+    def action_save_data(self) -> None:
+        """Save the plotted data as CSV (asks where, and whether to fetch each parameter's full data range)."""
+
+        if not self._main_screen_active():
+            return
+        if not self.plot_model.names():
+            self.notify("Nothing is plotted: there is no data to save.", title="Save")
+            return
+        self.save_data()
+
+    @work(exclusive=True, group="save", exit_on_error=False)
+    async def save_data(self) -> None:
+        try:
+            await self._save_data()
+        except Exception as exc:
+            log.error(f"Saving the plotted data failed: {exc!r}")
+            self.notify(f"Saving the plotted data failed: {exc}", title="Save", severity="error")
+
+    async def _save_data(self) -> None:
+        names = self.plot_model.names()
+        default_path = str((self.save_directory or Path.cwd()) / default_file_name(names, self.time_range))
+        samples = export_data(self.plot_model.series).count
+        answer = await self.push_screen_wait(
+            SaveDataDialog(default_path, samples, len(names), can_fetch=self.must_ctx.authenticated)
+        )
+        if answer is None:
+            return
+        path, full_range = answer
+        target = Path(path).expanduser()
+        if target.is_dir():
+            self.notify(f"{target} is a directory: enter a file name.", title="Save", severity="warning")
+            return
+        if target.exists():
+            overwrite = await self.push_screen_wait(
+                ErrorDialog(title="[b]Overwrite?[/]", error_message=f"{target} exists. Overwrite it?",
+                            ok_label="Overwrite", cancel_label="Cancel")
+            )
+            if not overwrite:
+                return
+        left_out: dict[str, str] = {}
+        incomplete: list[str] = []
+        if full_range:
+            with self._stoppable_fetch(f"Fetching the full data range of {len(names)} parameter(s)…") as (
+                stop, set_progress
+            ):
+                fetched = await fetch_full_ranges(self.fetcher, names, stop, set_progress)
+            data, left_out, incomplete = fetched.data, fetched.left_out, fetched.incomplete
+        else:
+            data = export_data(self.plot_model.series)
+        if not data.count:
+            details = "; ".join(f"{name}: {why}" for name, why in left_out.items())
+            self.notify("No samples to save" + (f" ({details})." if details else "."), title="Save",
+                        severity="warning")
+            return
+        try:
+            rows = await asyncio.to_thread(write_csv, target, data)
+        except OSError as exc:
+            self.notify(f"Saving {target} failed: {exc}", title="Save", severity="warning")
+            return
+        self.save_directory = target.resolve().parent  # proposed next time, in this session
+        summary = save_summary(target, rows, len(data.samples), left_out, incomplete)
+        self.notify(summary.message, title="Save", severity=summary.severity)
 
     def action_clear_marks(self) -> None:
         """Unmark every marked parameter, also those not in the list shown now."""
@@ -2162,6 +2231,11 @@ class MUSTApp(App[None]):
             "Plot marked parameters",
             "Plot the parameters marked with Space in the parameter list (Ctrl+Y)",
             self.action_plot_marked,
+        )
+        yield SystemCommand(
+            "Save plotted data as CSV",
+            "The samples fetched for the plot, or each parameter's full data range from MUST (Ctrl+S)",
+            self.action_save_data,
         )
         yield SystemCommand(
             "Clear marks", "Unmark all marked parameters, also those not shown (C in the parameter list)",

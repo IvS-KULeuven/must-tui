@@ -23,11 +23,26 @@ VIEW_CHANGE_DEBOUNCE_MS = 300
 """Milliseconds after the last pan/zoom with the toolbar before `view_changed` is emitted."""
 
 
+class PlotToolbar(NavigationToolbar2QT):
+    """Matplotlib's toolbar, whose Home (button and `h` key) also forgets the Y range chosen with pan/zoom."""
+
+    def __init__(self, canvas, plot: PlotCanvas) -> None:
+        self._plot = plot  # before super().__init__(): that binds the buttons to the methods
+        super().__init__(canvas, plot)
+
+    def home(self, *args) -> None:
+        self._plot.reset_view()
+
+
 class PlotCanvas(QWidget):
     """Draws a `PlotModel`; the Matplotlib toolbar pans and zooms it.
 
     After the user changed the time axis (toolbar pan/zoom, home/back/forward), `view_changed` is emitted with the
     range now shown (naive UTC, whole seconds), once the changes stop for `VIEW_CHANGE_DEBOUNCE_MS`.
+
+    The Y range chosen with pan/zoom (`view_ylimits`) stays when the same parameters are drawn again (Points only,
+    a reload for a new time range); it goes back to automatic with Home, or when other parameters are plotted.
+    A Y range in the model (`PlotModel.ylimits`) wins over it.
     """
 
     view_changed = Signal(object)
@@ -40,7 +55,10 @@ class PlotCanvas(QWidget):
         self.points_only = False
         self.figure = Figure(layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.figure)
-        self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        self.view_ylimits: tuple[float, float] | None = None
+        """The Y range chosen with the toolbar, for the plotted parameters `_view_names`; `None`: automatic."""
+        self._view_names: list[str] = []
+        self.toolbar = PlotToolbar(self.canvas, self)
         # Matplotlib's icons are 24 px, in a 39 px toolbar: far bigger and bolder than the rest of the window. As high
         # as the text, the buttons are as high as the other buttons (and the lines as thin as the text's).
         icon = self.fontMetrics().height()
@@ -79,8 +97,12 @@ class PlotCanvas(QWidget):
                 axes.legend(loc="upper left", fontsize=size)
             if self.model.xlimits is not None:
                 axes.set_xlim(*self.model.xlimits)
+            if self.view_ylimits is not None and self.model.names() != self._view_names:
+                self.view_ylimits = None  # other parameters: their data may lie outside it
             if self.model.ylimits is not None:
                 axes.set_ylim(*self.model.ylimits)
+            elif self.view_ylimits is not None:
+                axes.set_ylim(*self.view_ylimits)
             axes.xaxis.set_major_formatter(mdates.ConciseDateFormatter(axes.xaxis.get_major_locator()))
             axes.set_xlabel("UTC", fontsize=size)
             axes.tick_params(labelsize=size)
@@ -91,6 +113,7 @@ class PlotCanvas(QWidget):
             self._drawing = False
         # Axes.clear() replaces the axes' callback registry: connect again.
         axes.callbacks.connect("xlim_changed", self._xlim_changed)
+        axes.callbacks.connect("ylim_changed", self._ylim_changed)
         self.toolbar.update()  # the toolbar's home view is what was just drawn
         self.canvas.draw_idle()
 
@@ -115,9 +138,21 @@ class PlotCanvas(QWidget):
         )
         return TimeRange(start, end)
 
+    def reset_view(self) -> None:
+        """Home: the time range in the model, the Y range automatic again."""
+
+        self._debounce.stop()  # a pan just before: not a view change any more
+        self.view_ylimits = None
+        self.draw_model()
+
     def _xlim_changed(self, _axes) -> None:
         if not self._drawing:
             self._debounce.start()
+
+    def _ylim_changed(self, axes) -> None:
+        if not self._drawing and self.model.series:
+            self.view_ylimits = tuple(axes.get_ylim())
+            self._view_names = self.model.names()
 
     def _emit_view(self) -> None:
         time_range = self.shown_range()

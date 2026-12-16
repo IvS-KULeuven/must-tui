@@ -869,3 +869,125 @@ def test_the_help_says_which_plugin_is_active():
     assert "No plugin is active." in window_module.help_markdown(None, {})
     plugin = LoadedPlugin("plato", "x:y", None, object())
     assert "Plugin plato has no commands." in window_module.help_markdown(plugin, {})
+
+
+def test_marks_stay_across_searches_and_plot_together(monkeypatch, qt_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    requests, _ = _fake_must(monkeypatch)
+
+    def checked(window):
+        return [label for row, label in enumerate(window.list_model.labels)
+                if window.list_model.data(window.list_model.index(row), Qt.ItemDataRole.CheckStateRole)
+                == Qt.CheckState.Checked]
+
+    async def test(window):
+        window.time_range = DAY
+        assert not window.plot_marked_button.isEnabled() and window.marked_label.text() == ""
+
+        # The checkbox (what clicking it does).
+        await _search(window, "temp_a")
+        model = window.list_model
+        assert model.flags(model.index(0)) & Qt.ItemFlag.ItemIsUserCheckable
+        assert model.setData(model.index(0), Qt.CheckState.Checked.value, Qt.ItemDataRole.CheckStateRole)
+        assert list(window.catalog.marked) == ["TEMP_A"]
+        assert window.marked_label.text() == "1 marked" and window.plot_marked_button.isEnabled()
+
+        # Another search: the mark stays; Space marks the selection there.
+        await _search(window, "volt")
+        await _activate(window)
+        window.list_view.setFocus()
+        window.list_view.selectAll()
+        QTest.keyClick(window.list_view, Qt.Key.Key_Space)
+        assert list(window.catalog.marked) == ["TEMP_A", "VOLT_C"]
+        assert window.marked_label.text() == "2 marked"
+        assert "TEMP_A\nVOLT_C" == window.marked_label.toolTip()
+
+        await _search(window, "")
+        assert checked(window) == ["TEMP_A [Temp A]", "VOLT_C [no description]"]
+
+        # Ctrl+M plots the marked ones together (the marks stay).
+        QTest.keyClick(window.list_view, Qt.Key.Key_M, Qt.KeyboardModifier.ControlModifier)
+        await window._tasks["plot"]
+        assert sorted(name for name, _, _ in requests) == ["TEMP_A", "VOLT_C"]
+        assert window.plot_model.names() == ["TEMP_A", "VOLT_C"]
+        assert len(window.catalog.marked) == 2
+
+        # Space again on a selection that is all marked: unmarks it.
+        await _search(window, "volt")
+        window.list_view.selectAll()
+        QTest.keyClick(window.list_view, Qt.Key.Key_Space)
+        assert list(window.catalog.marked) == ["TEMP_A"]
+
+        # The list's menu: mark all shown, clear all.
+        await _search(window, "temp")
+        assert window.set_marks(window._shown_names(), True) == 1  # TEMP_A was marked already
+        assert list(window.catalog.marked) == ["TEMP_A", "TEMP_B"]
+        window.clear_marks()
+        assert window.catalog.marked == {} and checked(window) == []
+        assert not window.plot_marked_button.isEnabled()
+
+        window.list_view.selectAll()  # two rows: Space marks both (Qt's own Space toggles only the current one)
+        QTest.keyClick(window.list_view, Qt.Key.Key_Space)
+        assert list(window.catalog.marked) == ["TEMP_A", "TEMP_B"]
+        window.clear_marks()
+        window.plot_marked()  # nothing marked: says so, plots nothing
+        assert "No parameters are marked" in window.statusBar().currentMessage()
+
+    _run(qt_app, test)
+
+
+def test_the_list_menu_offers_the_mark_actions(monkeypatch, qt_app):
+    from PySide6.QtCore import QPoint
+
+    _fake_must(monkeypatch)
+    menus = []
+    monkeypatch.setattr(window_module.QMenu, "popup", lambda self, _pos: menus.append(self))
+
+    async def test(window):
+        await _search(window, "temp")
+        window.list_view.selectAll()
+        window._show_list_menu(QPoint(5, 5))
+        actions = {action.text(): action for action in menus[-1].actions() if action.text()}
+        assert list(actions) == ["Mark selected (2)", "Unmark selected (2)", "Mark all shown (2)",
+                                 "Unmark all shown (2)", "Clear all marks (0)", "Plot marked\tCtrl+M"]
+        assert not actions["Clear all marks (0)"].isEnabled() and not actions["Plot marked\tCtrl+M"].isEnabled()
+        actions["Mark selected (2)"].trigger()
+        assert list(window.catalog.marked) == ["TEMP_A", "TEMP_B"]
+
+    _run(qt_app, test)
+
+
+def test_the_y_range_chosen_with_the_toolbar_stays_for_the_same_parameters(monkeypatch, qt_app):
+    """User: switching Points only lost the Y range they zoomed to."""
+
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        window.time_range = DAY
+        await window.plot_parameters(["TEMP_A"])
+        canvas = window.plot_canvas
+        auto = canvas.axes.get_ylim()
+        canvas.axes.set_ylim(2.0, 3.0)  # what zooming or panning with the toolbar does
+        assert canvas.view_ylimits == (2.0, 3.0)
+
+        window.points_box.setChecked(True)
+        assert canvas.axes.get_ylim() == (2.0, 3.0)
+        window.points_box.setChecked(False)
+        assert canvas.axes.get_ylim() == (2.0, 3.0)
+
+        window.set_time_range(TimeRange(DAY.start + dt.timedelta(hours=1), DAY.end))  # covered: just redrawn
+        assert canvas.axes.get_ylim() == (2.0, 3.0)
+        window.set_time_range(TimeRange(DAY.start, DAY.end + dt.timedelta(hours=6)))  # a reload, same parameter
+        await window._tasks["reload"]
+        assert canvas.axes.get_ylim() == (2.0, 3.0)
+
+        canvas.toolbar._actions["home"].trigger()  # the Home button: automatic again
+        assert canvas.view_ylimits is None and canvas.axes.get_ylim() == auto
+
+        canvas.axes.set_ylim(2.0, 3.0)
+        await window.plot_parameters(["TEMP_B"])  # other parameters: automatic, TEMP_B may lie outside it
+        assert canvas.view_ylimits is None and canvas.axes.get_ylim() != (2.0, 3.0)
+
+    _run(qt_app, test)

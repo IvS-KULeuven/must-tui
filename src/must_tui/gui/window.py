@@ -92,6 +92,7 @@ the list with the arrow keys makes no request per row."""
 WINDOW_KEYS = [
     ("F1", "show_help", "This help"),
     ("Ctrl+F", "focus_search", "Go to the search field"),
+    ("Ctrl+M", "plot_marked", "Plot the marked parameters"),
     ("Esc", "stop_fetching", "Stop fetching (what arrived is plotted)"),
     ("Ctrl+Q", "close", "Quit"),
 ]
@@ -101,6 +102,7 @@ here, so the two can't differ."""
 OTHER_KEYS = [
     ("Enter / double-click", "Plot the selected parameters (in the list)"),
     ("Ctrl-click / Shift-click", "Select several parameters (in the list)"),
+    ("Space", "Mark the selected parameters, or unmark them when all are marked (in the list)"),
 ]
 """Keys of the widgets themselves, for the help."""
 
@@ -152,13 +154,22 @@ def qt_key(key: str) -> str:
     return "+".join(part(name) for name in key.split("+"))
 
 
+MARKED_TOOLTIP_NAMES = 30
+"""How many marked names the "N marked" label's tooltip lists."""
+
+
 class ParameterListModel(QAbstractListModel):
     """The labels shown in the parameter list. A `QListView` with uniform item sizes shows the whole catalog
-    (~70k) at once, unlike the TUI's list, which has to stop at 500."""
+    (~70k) at once, unlike the TUI's list, which has to stop at 500.
 
-    def __init__(self, parent=None) -> None:
+    Each entry has a checkbox: the parameter's mark (`catalog.marked`). `on_marks_changed` is called after the
+    checkbox changed a mark."""
+
+    def __init__(self, catalog: ParameterCatalog, on_marks_changed: Callable[[], None], parent=None) -> None:
         super().__init__(parent)
         self.labels: list[str] = []
+        self.catalog = catalog
+        self.on_marks_changed = on_marks_changed
 
     def set_labels(self, labels: list[str]) -> None:
         self.beginResetModel()
@@ -169,9 +180,49 @@ class ParameterListModel(QAbstractListModel):
         return 0 if parent.isValid() else len(self.labels)
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
-        if index.isValid() and role == Qt.ItemDataRole.DisplayRole:
+        if not index.isValid():
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
             return self.labels[index.row()]
+        if role == Qt.ItemDataRole.CheckStateRole:
+            marked = self.catalog.is_marked(self.catalog.name_of(self.labels[index.row()]) or "")
+            return Qt.CheckState.Checked if marked else Qt.CheckState.Unchecked
         return None
+
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        return super().flags(index) | Qt.ItemFlag.ItemIsUserCheckable
+
+    def setData(self, index: QModelIndex, value: Any, role: int = Qt.ItemDataRole.EditRole) -> bool:
+        if not index.isValid() or role != Qt.ItemDataRole.CheckStateRole:
+            return False
+        name = self.catalog.name_of(self.labels[index.row()])
+        if not name:
+            return False
+        self.catalog.set_mark(name, Qt.CheckState(value) == Qt.CheckState.Checked)
+        self.dataChanged.emit(index, index, [Qt.ItemDataRole.CheckStateRole])
+        self.on_marks_changed()
+        return True
+
+    def marks_changed(self) -> None:
+        """Redraw every checkbox (after marks changed elsewhere)."""
+
+        if self.labels:
+            self.dataChanged.emit(self.index(0), self.index(len(self.labels) - 1), [Qt.ItemDataRole.CheckStateRole])
+
+
+class ParameterListView(QListView):
+    """The parameter list: Space marks the selected entries (Qt's own Space toggles only the current one)."""
+
+    def __init__(self, on_space: Callable[[], None], parent=None) -> None:
+        super().__init__(parent)
+        self.on_space = on_space
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Space and not event.modifiers():
+            self.on_space()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -239,9 +290,11 @@ class MainWindow(QMainWindow):
         )
         self.regex_box.toggled.connect(lambda _checked: self._show_search_mode())
         self.match_label = QLabel("")
-        self.list_model = ParameterListModel(self)
-        self.list_view = QListView()
+        self.list_model = ParameterListModel(self.catalog, self._marks_changed, self)
+        self.list_view = ParameterListView(self.toggle_marks_selected)
         self.list_view.setModel(self.list_model)
+        self.list_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list_view.customContextMenuRequested.connect(self._show_list_menu)
         self.list_view.setUniformItemSizes(True)
         self.list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_view.activated.connect(lambda _index: self.plot_selected())
@@ -249,6 +302,13 @@ class MainWindow(QMainWindow):
         self.plot_selected_button = QPushButton("Plot selected")
         self.plot_selected_button.setToolTip("Enter or double-click in the list; Ctrl/Shift-click selects several")
         self.plot_selected_button.clicked.connect(self.plot_selected)
+        self.marked_label = QLabel("")
+        self.plot_marked_button = QPushButton("Plot marked")
+        self.plot_marked_button.setToolTip(
+            "Ctrl+M. Mark parameters with their checkbox, Space or the list's right-click menu; marks stay when\n"
+            "the search or the group changes, so the marked parameters can come from several searches."
+        )
+        self.plot_marked_button.clicked.connect(self.plot_marked)
         self.info_view = QTextBrowser()
 
         self._metadata_timer = QTimer(self)
@@ -290,9 +350,12 @@ class MainWindow(QMainWindow):
         list_layout.addWidget(self.list_view, 1)
         list_row = QHBoxLayout()
         list_row.addWidget(self.match_label, 1)
+        list_row.addWidget(self.marked_label)
+        list_row.addWidget(self.plot_marked_button)
         list_row.addWidget(self.plot_selected_button)
         list_layout.addLayout(list_row)
         self._show_search_mode()
+        self._show_marks()
         left = QSplitter(Qt.Orientation.Vertical)
         left.addWidget(list_panel)
         left.addWidget(self.info_view)
@@ -424,7 +487,8 @@ class MainWindow(QMainWindow):
 
         if self.plugin is not None:
             await self._apply_plugin_parameters()
-        self.catalog.rebuild(self._describe())
+        self.catalog.rebuild(self._describe())  # drops marks of parameters that are gone
+        self._show_marks()
         self._update_group_select()
         self._update_status()
         await self._search()
@@ -867,6 +931,72 @@ class MainWindow(QMainWindow):
         names = self.selected_names()
         if names:
             self._run("plot", self.plot_parameters(names))
+
+    def plot_marked(self) -> None:
+        """Plot the marked parameters (the marks stay)."""
+
+        if not self.catalog.marked:
+            self._message("No parameters are marked: mark them with their checkbox, Space, or the list's menu.")
+            return
+        self._run("plot", self.plot_parameters(list(self.catalog.marked)))
+
+    # --- marks (catalog.marked) -----------------------------------------------------------------------------------
+
+    def _shown_names(self) -> list[str]:
+        names = (self.catalog.name_of(label) for label in self.list_model.labels)
+        return [name for name in names if name]
+
+    def set_marks(self, names: list[str], mark: bool) -> int:
+        """Mark or unmark `names`; returns how many changed."""
+
+        changed = sum(self.catalog.set_mark(name, mark) for name in names)
+        if changed:
+            self._marks_changed()
+        return changed
+
+    def toggle_marks_selected(self) -> None:
+        """Space: mark the selected parameters, or unmark them when all of them are marked."""
+
+        names = self.selected_names()
+        if names:
+            self.set_marks(names, not all(self.catalog.is_marked(name) for name in names))
+
+    def clear_marks(self) -> None:
+        if self.catalog.clear_marks():
+            self._marks_changed()
+
+    def _marks_changed(self) -> None:
+        self.list_model.marks_changed()
+        self._show_marks()
+
+    def _show_marks(self) -> None:
+        marked = list(self.catalog.marked)
+        self.marked_label.setText(f"{len(marked):,} marked" if marked else "")
+        shown = marked[:MARKED_TOOLTIP_NAMES]
+        more = f"\n… and {len(marked) - len(shown):,} more" if len(marked) > len(shown) else ""
+        self.marked_label.setToolTip("\n".join(shown) + more)
+        self.plot_marked_button.setEnabled(bool(marked))
+
+    def _show_list_menu(self, position) -> None:
+        selected = self.selected_names()
+        shown = len(self.list_model.labels)
+        marked = len(self.catalog.marked)
+        menu = QMenu(self)
+        action = menu.addAction(f"Mark selected ({len(selected):,})", lambda: self.set_marks(selected, True))
+        action.setEnabled(bool(selected))
+        action = menu.addAction(f"Unmark selected ({len(selected):,})", lambda: self.set_marks(selected, False))
+        action.setEnabled(bool(selected))
+        menu.addSeparator()
+        action = menu.addAction(f"Mark all shown ({shown:,})", lambda: self.set_marks(self._shown_names(), True))
+        action.setEnabled(bool(shown))
+        action = menu.addAction(f"Unmark all shown ({shown:,})", lambda: self.set_marks(self._shown_names(), False))
+        action.setEnabled(bool(shown))
+        action = menu.addAction(f"Clear all marks ({marked:,})", self.clear_marks)
+        action.setEnabled(bool(marked))
+        menu.addSeparator()
+        action = menu.addAction("Plot marked\tCtrl+M", self.plot_marked)
+        action.setEnabled(bool(marked))
+        menu.popup(self.list_view.viewport().mapToGlobal(position))
 
     async def plot_parameters(self, names: list[str]) -> Summary | None:
         """Fetch the parameters of `names` not plotted yet, at the same time, and add them to the plot."""

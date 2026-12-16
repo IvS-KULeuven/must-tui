@@ -42,11 +42,18 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
 - **Plot**: Enter or double-click plots the selected parameters (Ctrl/Shift-click selects several; also
   *Plot selected*). Parameters already plotted are not fetched again; more than 20 at once asks first, more than
   200 is refused. A summary of what was plotted shows in the status bar (red when something is missing).
+- **Marks**: to plot parameters found with different searches together, mark them: the checkbox in front of a
+  parameter, `Space` (marks the selected ones, or unmarks them when all are marked), or the list's right-click
+  menu (mark or unmark the selected or all shown, clear all marks). Marks stay when the search or the group
+  changes; below the list, how many are marked (hover for which). *Plot marked* (`Ctrl+M`) plots them; the marks
+  stay. As in the TUI, the marks last until `must-gui` stops.
 - **Time range**: type the start and end (UTC) and press Enter or *Apply*. The fields accept what the TUI's do:
   `2025-10-01 12:00`, `now-6h`, `yesterday`, `end-2d`, … *Ranges* offers the presets, the selected parameter's
   data (all of it, or the last hour, 6 hours, … up to its last sample, from MUST's metadata) and the recent ranges.
 - **Pan and zoom** with the plot's toolbar (the arrows-cross and the magnifier). The new range goes into the
-  time range fields, and what the fetched data doesn't cover is fetched again.
+  time range fields, and what the fetched data doesn't cover is fetched again. The Y range you zoomed or panned to
+  stays while the same parameters are plotted (*Points only*, a new time range); *Home* makes it automatic again,
+  as does plotting other parameters or clearing the plot.
 - **Stop** (or Esc) stops fetching; what arrived until then is plotted.
 - **Plugins**: the button in the top left corner shows the active plugin (*No plugin* without one); its *Use
   plugin* switches to another installed plugin (or none) until `must-gui` stops, as
@@ -58,5 +65,5 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
 
 ## Not in the GUI yet
 
-Marks, refreshing the
+Refreshing the
 MIB or the parameter catalog (both are refreshed by `must-tui`), a locked Y range, and `--plot` at startup.

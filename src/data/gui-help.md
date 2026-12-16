@@ -31,6 +31,14 @@ many samples are plotted.
 - **Stop** (or `Esc`) stops fetching; what arrived until then is plotted.
 - **Points only** draws the samples without lines; **Clear plot** removes everything.
 
+## Marks
+
+To plot parameters found with different searches together, mark them: click the checkbox in front of a parameter,
+press `Space` (marks the selected parameters, or unmarks them when all of them are marked), or use the list's
+right-click menu (mark or unmark the selected or all shown parameters, clear all marks). Marks stay when the search
+or the group changes; below the list, how many are marked (hover over it for which). **Plot marked** (`Ctrl+M`)
+plots them; the marks stay until you clear them or must-gui stops.
+
 ## Time range
 
 - Type the **Start** and **End** and press Enter or **Apply**. Besides `2025-10-01 12:00` the fields accept
@@ -44,7 +52,9 @@ many samples are plotted.
 
 The toolbar above the plot is Matplotlib's: **pan** (the arrows-cross) and **zoom** (the magnifier) with the mouse,
 **home**, **back** and **forward** through the views, and **save** the figure. After panning or zooming, the new
-range goes into the time range fields, and what the fetched data doesn't cover is fetched.
+range goes into the time range fields, and what the fetched data doesn't cover is fetched. The Y range you zoomed
+or panned to stays while the same parameters are plotted (Points only, a new time range); **home** makes it
+automatic again, as does plotting other parameters or clearing the plot.
 
 ## Plugins
 

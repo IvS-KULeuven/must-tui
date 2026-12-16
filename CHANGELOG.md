@@ -7,49 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Parameter metadata
+## [0.7.0] - 2026-12-16
 
-- Fixed: the metadata panel showed the first record MUST returned, which could be another data provider's
-  parameter of the same name; it now shows the mission's own.
+### Added
 
-### GUI
-
-- New: `must-gui`, a Qt window to search and plot the parameters (with the `gui` extra:
+- `must-gui`, a Qt window to search and plot the parameters (with the `gui` extra:
   `pip install 'must-tui[gui]'`). Same configuration, MIB, plugins and recent time ranges as the TUI; pan and zoom
-  with the Matplotlib toolbar fetch what the plotted data doesn't cover. See docs/gui.md for what it can't do yet.
-- The GUI shows the selected parameter's metadata from MUST (requested once the selection stays on it), and offers its
-  data range (all of it, or the last hour, 6 hours, … up to its last sample) in the *Ranges* menu.
-- The GUI has a plugin button (top left): switch to another installed plugin (or none) for the session, as `F10`
-  in the TUI, and run the active plugin's commands (also on their keys); the same commands as in the TUI.
-- Marks in the GUI: a checkbox per parameter, `Space`, or the list's right-click menu; *Plot marked* (`Ctrl+M`)
-  plots parameters found with different searches together.
-- *Y range…* sets the plot's Y-axis once to a typed range (pan and zoom change it again; *Auto* fits the data).
-  A Y range zoomed to stays when the same parameters are redrawn (*Points only*, a new time range), and *Home*
-  goes back to the plot as it was after loading the parameters.
-- `F1` (or *Help*) shows the GUI's help, with its keys and the active plugin's commands.
-- The search says which mode it is in: fuzzy matching (Regex unticked) ranks and shows the best 100 ("best 100 of
-  …"), it doesn't filter; an invalid regular expression is shown in red.
-
-### Log file
-
-- must-tui logs to `~/.cache/must-tui/must-tui.log` (`$XDG_CACHE_HOME`), INFO and above, owner-only, rotating at
-  1 MB: log messages on the terminal are drawn over by the TUI, so a plugin's warnings and errors were not visible.
-
-### Parameter groups
-
-- The group selector is as wide as its widest group name with its count (at most 50 columns), so names no longer
-  take two lines in its dropdown.
-
-### Command line
-
+  with the Matplotlib toolbar fetch what the plotted data doesn't cover. See the "Using the GUI" page, also for
+  what it can't do yet.
+  - It shows the selected parameter's MIB fields and its metadata from MUST (requested once the selection stays on
+    it), and offers its data range (all of it, or the last hour, 6 hours, … up to its last sample) in the *Ranges*
+    menu.
+  - A plugin button (top left) switches to another installed plugin (or none) for the session, as `F10` in the TUI,
+    and runs the active plugin's commands (also on their keys); the same commands as in the TUI.
+  - Marks: a checkbox per parameter, `Space`, or the list's right-click menu; *Plot marked* (`Ctrl+M`) plots
+    parameters found with different searches together.
+  - *Y range…* sets the plot's Y-axis once to a typed range (pan and zoom change it again; *Auto* fits the data).
+    A Y range zoomed to stays when the same parameters are redrawn (*Points only*, a new time range), and *Home*
+    goes back to the plot as it was after loading the parameters.
+  - `F1` (or *Help*) shows its help, with its keys and the active plugin's commands.
+  - The search says which mode it is in: fuzzy matching (Regex unticked) ranks and shows the best 100 ("best 100
+    of …"), it doesn't filter; an invalid regular expression is shown in red.
+- Missions: must-tui is no longer tied to PLATO. The config file can describe several missions in a `missions`
+  section, each with its own MUST link data provider and, optionally, its own `base_url`/`username`/`password`.
+  - `--mission NAME` (or `MUST_TUI_MISSION`, or `default_mission` in the config) chooses the mission;
+    `MUST_TUI_DATA_PROVIDER` overrides its data provider. The status bar shows the data provider in use.
+  - Each mission remembers its own recent time ranges (`~/.cache/must-tui/<mission>/time_ranges.json`).
+  - `must-tui --init-config` creates the config file by asking for the MUST link URL, credentials, the mission and
+    its MIB source; started in a terminal without a config file (and without `MUST_LINK_BASE_URL`), must-tui offers
+    to do this.
+- Mission plugins: a mission can name a plugin (`"plugin": "<name>"` in the config, or `MUST_TUI_PLUGIN`), a package
+  that registers in the `must_tui.plugins` entry-point group. See the new "Mission plugins" page. A plugin can:
+  - add MIB source types, and set the parameter descriptions in the parameter list;
+  - define parameter groups (`parameter_groups` hook): a selector next to the search field then limits the
+    parameter list, and the search, to one group;
+  - add derived parameters (`derived_parameters` hook), computed from MUST parameters: they are in the parameter
+    list as `NAME [derived: …]`, and are fetched (their inputs), plotted, reloaded and stopped (`Escape`) like the
+    others;
+  - add commands (`commands` hook): in the command palette (`Ctrl+P`) and the help (`F1`), optionally on a key
+    (Ctrl+letter or a function key that must-tui doesn't use).
+- `must-tui --list-plugins` lists the installed plugins; `F10` shows them in the app and switches to another plugin
+  (or none) for the rest of the session, without changing the config file. A plugin that isn't installed or fails
+  shows a warning; must-tui then works as without it. The status bar shows the plugin.
+- A built-in, optional plugin, `generic` (`MUST_TUI_PLUGIN=generic`), groups the parameters by PCF category,
+  nature and subsystem, for any mission with a MIB. Its commands: `Ctrl+G` shows the subsystem group of the
+  selected parameter, and "Parameter group summary" lists the groups.
+- Each mission can name where its MIB comes from (`mib.source` in the config, or `MUST_TUI_MIB_SOURCE`): a local
+  `pcf.dat`, its directory, or a `.tar.gz`/`.zip` with one, or an `http(s)://` URL of any of these.
+  - A downloaded MIB is cached per mission and refreshed after `mib.max_age_hours` (default 24) in the background;
+    if that fails, the cached copy stays in use with a warning.
+  - `mib` can be a list of sources, merged in order (the last one wins for a parameter in several), e.g. a newer,
+    partial MIB on top of an older one. `MUST_TUI_MIB_SOURCE` takes `;`-separated sources.
+  - `F5` and `Ctrl+R` also fetch the MIB again. The status bar shows the number of PCF entries and where they came
+    from.
+  - `F9` shows the MIB info: per source its file, date, version (from `vdf.dat`), number of entries, and which
+    entries it overrides or are overridden by a later source.
 - Plot at startup: `must-tui --plot PATTERN` plots every parameter the regular expression matches (as the search
   box does; `--plot` can be repeated), `--start`/`--end` set the time range (as in the time range fields, e.g.
   `now-7d`, `end-6h`), and `--backend matplotlib` opens the Matplotlib window.
-
-### Plot
-
-- The Matplotlib legend shows each parameter's MIB description (PCF_DESCR) after its name, e.g.
-  `CFBA1687 – FC2_1_T_CCD_VAL`; a derived parameter shows its own description.
 - Several parameters can be marked in the parameter list: `Space` marks or unmarks the highlighted one (✓, the
   list's border counts them), and the marks stay when the search or group changes. `Ctrl+Y` ("Plot marked
   parameters") plots them. In the list, `a` marks all parameters shown, `c` unmarks them, and `C` removes all
@@ -57,64 +72,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Ctrl+T` ("Plot all matches", also in the command palette) plots every parameter in the parameter list at once:
   the search result, or the whole parameter group. Parameters already plotted are skipped; more than 20 asks
   first, more than 200 is refused. Not in jump mode. A plugin command can no longer use `Ctrl+T`.
-- Several parameters are now fetched from MUST at the same time (up to 3), for "Plot all matches" and when the
-  plotted parameters are fetched again for a new time range; the plot is redrawn once, at the end. One parameter
-  failing no longer stops the others.
 - `Escape` stops loading plot data that takes long (e.g. a parameter over a long time range): the samples that
   arrived are plotted, with a warning that the data is incomplete. A line above the plot shows the progress
   (samples so far). When fetching the plotted parameters again for a new time range, `Escape` keeps the earlier
   data of the parameters not fetched yet.
+- The Matplotlib legend shows each parameter's MIB description (PCF_DESCR) after its name, e.g.
+  `CFBA1687 – FC2_1_T_CCD_VAL`; a derived parameter shows its own description.
+- must-tui logs to `~/.cache/must-tui/must-tui.log` (`$XDG_CACHE_HOME`), INFO and above, owner-only, rotating at
+  1 MB: log messages on the terminal are drawn over by the TUI, so a plugin's warnings and errors were not visible.
 
-### MIB
+### Changed
+
+- Several parameters are now fetched from MUST at the same time (up to 3), for "Plot all matches" and when the
+  plotted parameters are fetched again for a new time range; the plot is redrawn once, at the end. One parameter
+  failing no longer stops the others.
+- The config file is now looked up in `$XDG_CONFIG_HOME/must-tui/` (default `~/.config/must-tui/`, as before).
+- An invalid config file, or a mission that can't be chosen, stops must-tui with a message instead of a traceback.
+- An empty `MUST_LINK_*` environment variable no longer overrides the value from the config file.
+- The group selector is as wide as its widest group name with its count (at most 50 columns), so names no longer
+  take two lines in its dropdown.
+
+### Deprecated
+
+- A config file without `missions` still uses data provider `PLATO` (or its top-level `data_provider`); this will
+  go in a next release.
+
+### Removed
 
 - must-tui no longer bundles a PLATO `pcf.dat`: it was an old MIB of unknown origin and version, with wrong
   parameters. Without a configured `mib` there is no MIB (no parameter info, only MUST's descriptions); set `mib` to
   your mission's MIB. A `bundled` source in the config now gives a warning.
-- Each mission can name where its MIB comes from (`mib.source` in the config, or `MUST_TUI_MIB_SOURCE`): a local
-  `pcf.dat`, its directory, or a `.tar.gz`/`.zip` with one, or an `http(s)://` URL of any of these.
-- A downloaded MIB is cached per mission and refreshed after `mib.max_age_hours` (default 24) in the background;
-  if that fails, the cached copy stays in use with a warning.
-- `F5` and `Ctrl+R` also fetch the MIB again. The status bar shows the number of PCF entries and where they came from.
-- `mib` can be a list of sources, merged in order (the last one wins for a parameter in several), e.g. a newer,
-  partial MIB on top of an older one. `MUST_TUI_MIB_SOURCE` takes `;`-separated sources.
-- `F9` shows the MIB info: per source its file, date, version (from `vdf.dat`), number of entries, and which
-  entries it overrides or are overridden by a later source.
-- `--init-config` also asks for the MIB source.
-- Fixed: a unit given as `NULL` in the MIB (e.g. PLATO's MIB 5.2) is shown as no unit.
 
-### Plugins
+### Fixed
 
-- A mission can name a plugin (`"plugin": "<name>"` in the config, or `MUST_TUI_PLUGIN`): a package that registers
-  in the `must_tui.plugins` entry-point group. A plugin can add MIB source types and set the parameter descriptions
-  in the parameter list. See the new "Mission plugins" page.
-- A plugin can define parameter groups (`parameter_groups` hook): a selector next to the search field then limits
-  the parameter list, and the search, to one group.
-- A plugin can add derived parameters (`derived_parameters` hook), computed from MUST parameters: they are in the
-  parameter list as `NAME [derived: …]`, and are fetched (their inputs), plotted, reloaded and stopped (`Escape`)
-  like the others.
-- A plugin can add commands (`commands` hook): they are in the command palette (`Ctrl+P`) and the help (`F1`), and
-  can have a key (Ctrl+letter or a function key that must-tui doesn't use). The `generic` plugin has two: `Ctrl+G`
-  shows the subsystem group of the selected parameter, and "Parameter group summary" lists the groups.
-- `must-tui --list-plugins` lists the installed plugins; `F10` shows them in the app and switches to another plugin
-  (or none) for the rest of the session, without changing the config file.
-- A built-in, optional plugin, `generic` (`MUST_TUI_PLUGIN=generic`), groups the parameters by PCF category,
-  nature and subsystem, for any mission with a MIB.
-- A plugin that isn't installed or fails shows a warning; must-tui then works as without it. The status bar shows
-  the plugin.
-
-### Missions
-
-- must-tui is no longer tied to PLATO: the config file can describe several missions in a `missions` section, each
-  with its own MUST link data provider and, optionally, its own `base_url`/`username`/`password`.
-- `--mission NAME` (or `MUST_TUI_MISSION`, or `default_mission` in the config) chooses the mission;
-  `MUST_TUI_DATA_PROVIDER` overrides its data provider. The status bar shows the data provider in use.
-- Each mission remembers its own recent time ranges (`~/.cache/must-tui/<mission>/time_ranges.json`).
-- The config file is now looked up in `$XDG_CONFIG_HOME/must-tui/` (default `~/.config/must-tui/`, as before).
-- An invalid config file, or a mission that can't be chosen, stops must-tui with a message instead of a traceback.
-- Deprecated: a config file without `missions` still uses data provider `PLATO` (or its top-level `data_provider`).
-- An empty `MUST_LINK_*` environment variable no longer overrides the value from the config file.
-- `must-tui --init-config` creates the config file by asking for the MUST link URL, credentials and the mission;
-  started in a terminal without a config file (and without `MUST_LINK_BASE_URL`), must-tui offers to do this.
+- The metadata panel showed the first record MUST returned, which could be another data provider's parameter of
+  the same name; it now shows the mission's own.
+- A unit given as `NULL` in the MIB (e.g. PLATO's MIB 5.2) is shown as no unit.
 
 ## [0.6.0] - 2026-12-03
 
@@ -283,7 +276,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LoadingScreen` displayed during application initialization.
 - Status update messages during the login and bootstrap process.
 
-[Unreleased]: https://github.com/IvS-KULeuven/must-tui/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/IvS-KULeuven/must-tui/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/IvS-KULeuven/must-tui/compare/3132275ad4de346ff4b6a4928087a732cd1ac4e4...v0.4.0

@@ -29,3 +29,13 @@ def parameter_data_range(metadata: dict) -> TimeRange:
             f"The parameter's first sample ({first_sample}) is not before its last sample ({last_sample})."
         )
     return new_range
+
+
+def metadata_for_provider(records: list[dict], data_provider: str) -> dict:
+    """The record of `data_provider` among `get_parameter_metadata()`'s (one per data provider that knows the
+    parameter); the first record when none is the provider's own (e.g. no `provider` field), `{}` without any."""
+
+    for record in records:
+        if record.get("provider") == data_provider:
+            return record
+    return records[0] if records else {}

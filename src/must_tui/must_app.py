@@ -62,13 +62,15 @@ from must_tui.plugins import (
     parameter_groups_from_plugin,
 )
 from must_tui.catalog import ParameterCatalog
+from must_tui.plot_model import MAX_PLOT_MATCHES, PLOT_MATCHES_CONFIRM  # noqa: F401 (module globals, patched by tests)
 from must_tui.plot_model import PlotModel, merge_reload, plot_summary, reload_outcome
 from must_tui.fetching import MAX_PARALLEL_FETCHES, Fetcher  # noqa: F401 -- also imported from here
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
-from must_tui.datetimes import TimeRange, format_datetime, utc_timestamp
+from must_tui.datetimes import TimeRange, format_datetime, naive_utc, utc_timestamp
 from must_tui.time_range_input import TimeRangeInput
 from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, parameter_data_range  # noqa: F401 -- also from here
+from must_tui.parameter_metadata import metadata_for_provider
 from must_tui.plotting import MAX_PLOT_POINTS, downsample_min_max  # noqa: F401 -- also imported from here
 from must_tui.search import (  # noqa: F401 -- also imported from here by tests and older code
     FUZZY_MIN_SCORE,
@@ -338,11 +340,6 @@ NAVIGATION_DEBOUNCE = 0.3
 RELOAD_NOTICE_DELAY = 1.0
 """Seconds a reload may take before "Reloading…" is shown; a quicker one only shows its result, one notification."""
 
-PLOT_MATCHES_CONFIRM = 20
-"""Plotting all matches asks first when there are more than this many new parameters."""
-
-MAX_PLOT_MATCHES = 200
-"""Plotting all matches refuses more than this many new parameters: refine the search or pick a group instead."""
 
 
 PLOT_TIME_TICKS = 5
@@ -2237,11 +2234,6 @@ class MUSTApp(App[None]):
     def set_time_range_from_plugin(self, time_range: TimeRange) -> None:
         """Apply `time_range` (from a plugin command) as if typed in the time range fields."""
 
-        def naive_utc(value: datetime.datetime) -> datetime.datetime:
-            if value.tzinfo is None:
-                return value
-            return value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
-
         self._require_main_screen()
         time_range = TimeRange(naive_utc(time_range.start), naive_utc(time_range.end))
         if not time_range.is_valid():
@@ -2346,7 +2338,8 @@ class MUSTApp(App[None]):
                 parameter_metadata = self.screen.query_one(ParameterMetadata)
             except NoMatches:
                 return
-            await parameter_metadata.update_metadata(mib_name, metadata[0] if metadata else {})
+            # One record per data provider that knows the name: show the mission's own.
+            await parameter_metadata.update_metadata(mib_name, metadata_for_provider(metadata, self.DATA_PROVIDER))
         except Exception as exc:
             log.error(f"Loading metadata for parameter {mib_name} failed: {exc!r}")
         self.post_message(ParameterSelected(mib_name))

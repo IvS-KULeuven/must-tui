@@ -6,6 +6,7 @@ No UI code here; the TUI plot (`must_app.TimeRangePlotter`) and the Matplotlib w
 from __future__ import annotations
 
 import datetime
+import math
 
 MAX_PLOT_POINTS = 1000
 """Maximum number of points per series drawn in the terminal plot. Rendering cost grows with the number of points."""
@@ -56,3 +57,20 @@ def downsample_min_max(
             out_values.append(values[idx])
 
     return out_time, out_values
+
+
+def y_limits_from_text(low_text: str, high_text: str) -> tuple[float, float]:
+    """The Y range typed in a dialog: two finite numbers, the first below the second.
+
+    Raises `ValueError` with a message for the user otherwise (`float()` alone takes "nan" and "inf" too).
+    """
+
+    try:
+        low, high = float(low_text.strip()), float(high_text.strip())
+    except ValueError:
+        raise ValueError("Enter a number for both Min and Max.") from None
+    if not (math.isfinite(low) and math.isfinite(high)):
+        raise ValueError("Min and Max must be finite numbers.")
+    if low >= high:
+        raise ValueError("Min must be less than Max.")
+    return low, high

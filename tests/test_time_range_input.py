@@ -757,3 +757,28 @@ def test_a_typed_time_range_is_remembered_and_used_at_the_next_startup(monkeypat
 
     assert load_recent_time_ranges() == [TimeRange(START, new_end)]
     assert must_app.MUSTApp().time_range == TimeRange(START, new_end)
+
+
+def test_the_metadata_panel_shows_the_missions_record(monkeypatch):
+    """`get_parameter_metadata()` gives one record per data provider that knows the name: show the mission's."""
+
+    app = _app_for_time_range_dialog(monkeypatch)  # a legacy profile: data provider PLATO
+    records = [{"provider": "OTHER", "unit": "V"}, {"provider": "PLATO", "unit": "degC"}]
+
+    async def fake_get_parameter_metadata(_ctx, _name):
+        return records
+
+    plotted = []
+    monkeypatch.setattr(must_app, "get_parameter_metadata", fake_get_parameter_metadata)
+    monkeypatch.setattr(must_app.MUSTApp, "plot_parameter", lambda self, name: plotted.append(name))
+
+    async def run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            while not isinstance(app.screen, _FakeMainScreen):
+                await pilot.pause(0.05)
+            await app.load_parameter_metadata("PAR_X").wait()
+            await pilot.pause()
+            assert app.screen.query_one(ParameterMetadata).metadata == records[1]
+            assert plotted == ["PAR_X"]
+
+    asyncio.run(run())

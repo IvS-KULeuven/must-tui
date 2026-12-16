@@ -33,10 +33,13 @@ UI_FREE_MODULES = [
 
 
 @pytest.mark.parametrize("module", UI_FREE_MODULES)
-def test_imports_without_textual(module):
+def test_imports_without_a_ui_toolkit(module):
+    """No Textual (the TUI's), and no Qt (the GUI's, an optional extra)."""
+
     code = (
         f"import sys, must_tui.{module}; "
-        "loaded = sorted(name for name in sys.modules if name.split('.')[0] in ('textual', 'textual_plotext', 'plotext')); "
+        "loaded = sorted(name for name in sys.modules if name.split('.')[0] in "
+        "('textual', 'textual_plotext', 'plotext', 'PySide6', 'qasync', 'PyQt5', 'PyQt6')); "
         "assert not loaded, loaded"
     )
     result = subprocess.run(

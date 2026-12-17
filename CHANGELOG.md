@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### MIB info in the GUI
+
+- `F9`, or a click on the MIB in the status bar, shows the MIB info, as `F9` does in the TUI: the sources, files and
+  versions, and which source overrides which.
+
 ### Marked parameters
 
 - TUI: a **Marked** list below the parameter list shows every marked parameter (also outside the current search or

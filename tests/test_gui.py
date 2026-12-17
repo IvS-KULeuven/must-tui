@@ -74,6 +74,15 @@ def _fake_must(monkeypatch, authenticated=True, catalog=CATALOG):
     return requests, catalog_calls
 
 
+def _status_text(window) -> str:
+    """The status bar's text without its markup (the MIB part is a link)."""
+
+    import html
+    import re
+
+    return html.unescape(re.sub(r"<[^>]+>", "", window.status_label.text()))
+
+
 def _fake_metadata(monkeypatch, records, error=None):
     """Fake `get_parameter_metadata`: `records[name]` (a list, one per data provider); returns the names asked."""
 
@@ -155,7 +164,7 @@ def test_startup_fills_the_list_and_the_search_filters_it(monkeypatch, qt_app):
 
     async def test(window):
         assert window.list_model.labels == ["TEMP_A [Temp A]", "TEMP_B [Temp B]", "VOLT_C [no description]"]
-        assert "online · 3 parameters · MIB: 1 (local)" in window.status_label.text()
+        assert "online · 3 parameters · MIB: 1 (local)" in _status_text(window)
         await _search(window, "^temp")
         assert window.list_model.labels == ["TEMP_A [Temp A]", "TEMP_B [Temp B]"]
         assert window.match_label.text() == "2 of 3"
@@ -186,7 +195,7 @@ def test_offline_startup_has_no_catalog(monkeypatch, qt_app):
     async def test(window):
         assert window.offline and catalog_calls == []
         assert window.list_model.labels == []
-        assert "· offline ·" in window.status_label.text()
+        assert "· offline ·" in _status_text(window)
         assert "offline" in window.statusBar().currentMessage()
 
     _run(qt_app, test)
@@ -437,7 +446,7 @@ def test_plugin_groups_fill_the_selector_and_filter_the_list(monkeypatch, qt_app
         select = window.group_select
         assert not select.isHidden()
         assert [select.itemText(index) for index in range(select.count())] == ["All parameters (3)", "Temps (2)"]
-        assert "plugin: fake" in window.status_label.text()
+        assert "plugin: fake" in _status_text(window)
         select.setCurrentIndex(1)
         await window._tasks["search"]
         assert window.list_model.labels == ["TEMP_A [Temp A]", "TEMP_B [Temp B]"]
@@ -687,7 +696,7 @@ def test_switching_plugins_brings_commands_groups_and_derived_and_takes_them_awa
         assert window.profile.plugin == "cmds" and window.plugin is loaded
         assert window.statusBar().currentMessage() == "Plugin cmds is active until must-gui stops."
         assert _menu_texts(window.plugin_menu) == ["Use plugin", "Say hello"]
-        assert "plugin: cmds" in window.status_label.text()
+        assert "plugin: cmds" in _status_text(window)
         assert not window.group_select.isHidden()
         window.show()
         QApplication.processEvents()
@@ -1304,5 +1313,35 @@ def test_the_marked_list_shows_every_mark_above_the_results(monkeypatch, qt_app)
         await window._apply_catalog()
         await settle()
         assert window.catalog.marked == {} and window.marked_panel.isHidden()
+
+    _run(qt_app, test)
+
+
+def test_f9_and_the_status_bars_mib_show_the_mib_info(monkeypatch, qt_app):
+    """The TUI's F9: the MIB's sources, versions, which source overrides which."""
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        await _activate(window)
+        window.list_view.setFocus()
+        QTest.keyClick(window.list_view, Qt.Key.Key_F9)
+        dialog = window._mib_dialog
+        assert dialog is not None and dialog.isVisible() and dialog.windowTitle() == "MIB info"
+        shown = dialog.findChild(window_module.QTextBrowser).toPlainText()
+        assert "Mission" in shown and "PCF entries" in shown
+        assert "F5 to fetch" not in shown and "must-tui does (F5)" in shown  # the TUI's key isn't the GUI's
+        assert '<a href="mib">MIB: 1 (local)</a>' in window.status_label.text()
+
+        dialog.close()
+        window.status_label.linkActivated.emit("mib")  # a click on the MIB in the status bar
+        assert window._mib_dialog is not dialog and window._mib_dialog.isVisible()
+        again = window._mib_dialog
+        QTest.keyClick(window.list_view, Qt.Key.Key_F9)  # open already: the same window, to the front
+        assert window._mib_dialog is again
+        again.close()
 
     _run(qt_app, test)

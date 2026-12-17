@@ -46,7 +46,7 @@ from must_tui.csv_export import default_file_name, export_data, fetch_full_range
 from must_tui.gui.dialogs import AUTO, SaveDataDialog, YRangeDialog
 from must_tui.datetimes import TimeRange, format_datetime, naive_utc, parse_datetime
 from must_tui.fetching import Fetcher
-from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async
+from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async, mib_info_markdown
 from must_tui.must import MustContext, get_parameter_metadata, load_parameter_catalog_async, login
 from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, metadata_for_provider, parameter_data_range
 from must_tui.plot_model import (
@@ -97,6 +97,7 @@ WINDOW_KEYS = [
     ("Ctrl+F", "focus_search", "Go to the search field"),
     ("Ctrl+M", "plot_marked", "Plot the marked parameters"),
     ("Ctrl+S", "open_save_dialog", "Save the plotted data as CSV"),
+    ("F9", "show_mib_info", "MIB info: sources, versions, which source overrides which"),
     ("Esc", "stop_fetching", "Stop fetching (what arrived is plotted)"),
     ("Ctrl+Q", "close", "Quit"),
 ]
@@ -114,6 +115,12 @@ RESERVED_KEYS = frozenset(
     {key.lower() for key, _, _ in WINDOW_KEYS} | {"ctrl+a", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+y", "ctrl+z"}
 )
 """Keys a plugin command can't have in the GUI: the window's own, and the text fields' editing keys."""
+
+GUI_MIB_REFRESH_HINT = (
+    "must-gui doesn't fetch remote MIB sources again yet: must-tui does (F5), and must-gui uses its cached copy "
+    "at the next start."
+)
+"""The MIB info's line on refreshing (the TUI's says F5)."""
 
 HELP_FILE = "data/gui-help.md"
 """The help (F1), in the package (`src/data/` in the repository)."""
@@ -455,6 +462,7 @@ class MainWindow(QMainWindow):
         self.help_button.setToolTip("Help (F1)")
         self.help_button.clicked.connect(self.show_help)
         self._help_dialog: QDialog | None = None
+        self._mib_dialog: QDialog | None = None
 
         time_row = QHBoxLayout()
         time_row.addWidget(QLabel("Start"))
@@ -502,6 +510,8 @@ class MainWindow(QMainWindow):
 
 
         self.status_label = QLabel("")
+        self.status_label.setTextFormat(Qt.TextFormat.RichText)
+        self.status_label.linkActivated.connect(lambda _link: self.show_mib_info())  # the MIB part: F9
         self.statusBar().addPermanentWidget(self.status_label)
         self.statusBar().setContentsMargins(WINDOW_MARGIN, 0, WINDOW_MARGIN, 0)
 
@@ -741,6 +751,19 @@ class MainWindow(QMainWindow):
             return
         self._help_dialog = self.show_plugin_markdown("MUST GUI help", help_markdown(self.plugin, self.plugin_commands))
         self._help_dialog.resize(760, 700)
+
+    def show_mib_info(self) -> None:
+        """The MIB info (F9, or the MIB in the status bar): what is loaded, from where, which version, and which
+        source overrides which. In a window of its own; again F9 shows it up to date, in front."""
+
+        markdown = mib_info_markdown(self.profile, self.mib, GUI_MIB_REFRESH_HINT)
+        if self._mib_dialog is not None and self._mib_dialog.isVisible():
+            self._mib_dialog.findChild(QTextBrowser).setMarkdown(markdown)
+            self._mib_dialog.raise_()
+            self._mib_dialog.activateWindow()
+            return
+        self._mib_dialog = self.show_plugin_markdown("MIB info", markdown)
+        self._mib_dialog.resize(760, 600)
 
     def focus_search(self) -> None:
         self.search_edit.setFocus()
@@ -1349,10 +1372,12 @@ class MainWindow(QMainWindow):
         connection = "offline" if self.offline else ("online" if self.fetcher.ctx.authenticated else "…")
         count = len(self.catalog.all_labels)
         plugin = f" · plugin: {self.plugin.name}" if self.plugin is not None else ""
+        mib = html.escape(format_mib_status(self.mib))
         self.status_label.setText(
-            f"{self.profile.name} ({self.profile.data_provider}) · {connection} · {count:,} parameters · "
-            f"{format_mib_status(self.mib)}{plugin}"
+            html.escape(f"{self.profile.name} ({self.profile.data_provider}) · {connection} · {count:,} parameters · ")
+            + f'<a href="mib">{mib}</a>' + html.escape(plugin)
         )
+        self.status_label.setToolTip("Click the MIB part (or press F9) for the MIB's sources and versions")
 
     # --- tasks ------------------------------------------------------------------------------------------------
 

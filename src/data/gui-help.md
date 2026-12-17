@@ -21,6 +21,9 @@ The panel below the list shows the selected parameter's fields from the MIB at o
 (data type, first and last sample, …) once the selection stays on it for a moment. When it is plotted, also how
 many samples are plotted.
 
+**F9**, or a click on the MIB in the status bar (bottom right), shows the MIB itself: its sources, files and
+versions, how many entries each has, and which source overrides which.
+
 ## Plotting
 
 - **Enter** or **double-click** plots the selected parameters; Ctrl-click and Shift-click select several (or use

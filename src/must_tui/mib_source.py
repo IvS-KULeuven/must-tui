@@ -587,8 +587,13 @@ def _table(rows: list[tuple[str, str]]) -> list[str]:
     return [*lines, ""]
 
 
-def mib_info_markdown(profile: MissionProfile, result: MibLoadResult) -> str:
-    """The MIB info dialog's text: what is loaded, from where, which version, and which source overrides which."""
+TUI_REFRESH_HINT = "Press F5 to fetch remote sources again."
+"""How to fetch the MIB again, in the TUI (the default of `mib_info_markdown()`)."""
+
+
+def mib_info_markdown(profile: MissionProfile, result: MibLoadResult, refresh_hint: str = TUI_REFRESH_HINT) -> str:
+    """The MIB info dialog's text: what is loaded, from where, which version, and which source overrides which.
+    `refresh_hint` says how to fetch remote sources again in the front-end showing it."""
 
     # No **bold** or `code` with text right after it: Textual's Markdown widget drops the space that follows
     # ("Mission:plato", "darc28,927"). Punctuation right after it is fine.
@@ -654,8 +659,5 @@ def mib_info_markdown(profile: MissionProfile, result: MibLoadResult) -> str:
             rows.append(("Warning", part.warning))
         lines.extend(_table(rows))
 
-    lines.append(
-        "Press F5 to fetch remote sources again. The sources are set with mib in the mission's entry of the "
-        "config file."
-    )
+    lines.append(f"{refresh_hint} The sources are set with mib in the mission's entry of the config file.")
     return "\n".join(lines) + "\n"

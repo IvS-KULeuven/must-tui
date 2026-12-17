@@ -41,6 +41,8 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
 - **Info**: below the list, the selected parameter's MIB fields at once, and its metadata from MUST (data type,
   first and last sample, …) once the selection stays on it for a moment: moving through the list with the arrow
   keys doesn't send a request per row. With the parameter plotted, also how many samples are plotted.
+- **MIB info**: `F9`, or a click on the MIB in the status bar: the MIB's sources, files and versions, and which
+  source overrides which (as `F9` in the TUI). Fetching remote sources again is not in the GUI yet.
 - **Plot**: Enter or double-click plots the selected parameters (Ctrl/Shift-click selects several; also
   *Plot selected*). Parameters already plotted are not fetched again; more than 20 at once asks first, more than
   200 is refused. A summary of what was plotted shows in the status bar (red when something is missing).

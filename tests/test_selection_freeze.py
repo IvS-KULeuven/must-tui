@@ -470,7 +470,7 @@ def test_toggle_plot_maximized_hides_everything_but_the_plot_and_its_controls(mo
                 await pilot.pause(0.05)
             await pilot.pause()
 
-            option_list = app.screen.query_one(OptionList)
+            option_list = app.screen.query_one("#parameter-list", OptionList)
             search_box = app.screen.query_one("#input-container")
             info = app.screen.query_one("#info-container")
             plot_controls = app.screen.query_one("#plot-controls")
@@ -480,7 +480,8 @@ def test_toggle_plot_maximized_hides_everything_but_the_plot_and_its_controls(mo
             await pilot.pause()
 
             assert app.plot_maximized is True
-            assert option_list.display is False
+            assert option_list.region.height == 0  # its column (with the Marked list) is hidden
+            assert app.screen.query_one("#list-column").display is False
             assert search_box.display is False
             assert info.display is False
             assert plot_controls.display is True
@@ -491,7 +492,7 @@ def test_toggle_plot_maximized_hides_everything_but_the_plot_and_its_controls(mo
             await pilot.pause()
 
             assert app.plot_maximized is False
-            assert option_list.display is True
+            assert app.screen.query_one("#list-column").display is True
             assert app.plot_widget.region.width == before_width
 
     asyncio.run(run())

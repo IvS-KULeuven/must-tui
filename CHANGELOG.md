@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Marked parameters in the GUI
+### Marked parameters
 
-- A **Marked** list below the parameter list shows every marked parameter (also outside the current search or
+- TUI: a **Marked** list below the parameter list shows every marked parameter (also outside the current search or
+  group), in marking order; Enter picks one, Space unmarks it, `C` unmarks all. It replaces the "N marked" count on
+  the list's border.
+- GUI: a **Marked** list below the parameter list shows every marked parameter (also outside the current search or
   group), in marking order, with *Plot marked* and *Clear* (asks first for more than 5 marks); it replaces the
   "N marked" label, whose tooltip was the only way to see them. Select, plot or unmark there as in the list.
 

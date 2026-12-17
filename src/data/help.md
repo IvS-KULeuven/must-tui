@@ -26,6 +26,10 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
   search or group changes. `Ctrl+Y` plots the marked parameters, in the order they were marked.
   In the list, `a` marks all parameters shown, `c` unmarks them, and `C` (Shift+C) removes all marks,
   also those not shown ("Clear marks" in the command palette, `Ctrl+P`, does the same).
+- The **Marked** list below the parameter list shows every marked parameter, also those outside the
+  current search or group, in the order they were marked; it appears with the first mark. In it,
+  `Enter` picks the highlighted parameter as in the parameter list, `Space` unmarks it, and `C`
+  removes all marks.
 - A parameter with many samples (e.g. over a long time range) takes a while to load; the line
   above the plot shows how many samples have arrived. `Escape` stops loading: what has arrived is
   plotted, with a warning that the data is incomplete. When the plotted parameters are fetched

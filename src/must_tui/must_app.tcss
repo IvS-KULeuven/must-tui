@@ -32,10 +32,21 @@ LoadingScreen {
 }
 
 /* By id, not type: the group selector's dropdown (SelectOverlay) is an OptionList too. */
-#parameter-list {
-/*  border: solid green; */
+#list-column {
     width: 20%;
     height: 1fr;
+}
+
+#parameter-list {
+/*  border: solid green; */
+    height: 1fr;
+}
+
+/* The marked parameters, below the list (a first mark doesn't shift the list): up to 6 rows, then it scrolls. */
+#marked-list {
+    height: auto;
+    max-height: 8;
+    display: none;
 }
 
 #input-container {
@@ -87,7 +98,7 @@ LoadingScreen {
 MainScreen.-plot-maximized Header,
 MainScreen.-plot-maximized Footer,
 MainScreen.-plot-maximized #input-container,
-MainScreen.-plot-maximized #parameter-list,
+MainScreen.-plot-maximized #list-column,
 MainScreen.-plot-maximized #info-container,
 MainScreen.-plot-maximized #status-bar {
     display: none;

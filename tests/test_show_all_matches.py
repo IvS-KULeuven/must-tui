@@ -31,7 +31,7 @@ def _run_on_main_screen(monkeypatch, test, size=(100, 40)):
             app.notifications = []
             app.notify = lambda message, **kwargs: app.notifications.append(message)
 
-            option_list = app.screen.query_one(OptionList)
+            option_list = app.screen.query_one("#parameter-list", OptionList)
             option_list.focus()
             await pilot.pause()
 
@@ -104,7 +104,7 @@ def test_catalog_below_the_cap_has_no_hint(monkeypatch):
                 await pilot.pause(0.05)
             await pilot.pause()
 
-            option_list = app.screen.query_one(OptionList)
+            option_list = app.screen.query_one("#parameter-list", OptionList)
             assert option_list.option_count == 50
 
     asyncio.run(main())

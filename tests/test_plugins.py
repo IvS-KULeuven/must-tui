@@ -364,7 +364,7 @@ def _run_app_with_groups(monkeypatch, prof, check, catalog=None):
                 return str(app.screen.query_one("#status-bar", Static)._Static__content)
 
             def shown():
-                option_list = app.screen.query_one(OptionList)
+                option_list = app.screen.query_one("#parameter-list", OptionList)
                 return [str(option_list.get_option_at_index(i).prompt) for i in range(option_list.option_count)]
 
             await check(app, pilot, app.screen.query_one("#parameter-group", Select), shown, status)

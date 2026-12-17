@@ -24,7 +24,7 @@ from textual.reactive import var
 from textual.screen import Screen
 from textual.events import MouseScrollDown, MouseScrollUp, MouseDown, MouseUp, MouseMove
 from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, OptionList, Select, Static
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
 from textual.worker import WorkerCancelled, WorkerFailed
 from textual_plotext import PlotextPlot as PlotWidget
 # plotext is not a direct dependency: it is the plotting engine textual-plotext (a dependency) wraps. Used
@@ -732,6 +732,22 @@ class ParameterList(OptionList):
         self.app.action_clear_marks()
 
 
+class MarkedList(OptionList):
+    """The marked parameters, all of them (also outside the search and the group), in marking order; below the
+    parameter list, hidden while nothing is marked. Enter picks one as in the parameter list; Space unmarks."""
+
+    BINDINGS = [
+        Binding("space", "unmark", "Unmark"),
+        Binding("C", "clear_marks", "Unmark all"),
+    ]
+
+    def action_unmark(self) -> None:
+        self.app.unmark_highlighted_marked()
+
+    def action_clear_marks(self) -> None:
+        self.app.action_clear_marks()
+
+
 class MainScreen(Screen[None]):
     def on_mount(self) -> None:
         # `switch_screen()` mounts this screen's children (built from `compose()`) in a deferred task, not
@@ -739,6 +755,7 @@ class MainScreen(Screen[None]):
         # find `self.screen` is already this MainScreen, but `#status-bar` not yet in the DOM. `on_mount` only
         # fires once this screen and its composed children actually exist, so it's the reliable place for this.
         cast(Any, self.app)._update_status_bar()
+        cast(Any, self.app)._update_marked_title()
 
     def compose(self) -> ComposeResult:
         app = cast(Any, self.app)
@@ -752,7 +769,11 @@ class MainScreen(Screen[None]):
             group_select.display = False  # until a plugin provides groups
             yield group_select
         with Horizontal(id="main-container"):
-            yield ParameterList(*app._list_options(app.visible_options(app.options)), markup=False, id="parameter-list")
+            with Vertical(id="list-column"):
+                yield ParameterList(
+                    *app._list_options(app.visible_options(app.options)), markup=False, id="parameter-list"
+                )
+                yield MarkedList(*app._marked_options(), markup=False, id="marked-list")
             with Vertical():
                 with Horizontal(id="info-container"):
                     yield ParameterInfo()
@@ -1077,7 +1098,9 @@ class MUSTApp(App[None]):
         self.matplotlib_plotter.set_context(self.must_ctx)
 
         self.install_screen(MainScreen(), name="main")
-        self.switch_screen("main")
+        # Awaited: until the screen's widgets are mounted, querying them (the button below, `--plot`'s search box)
+        # finds nothing.
+        await self.switch_screen("main")
         self._update_plot_backend_button()
 
         if auth_failed:
@@ -1394,13 +1417,63 @@ class MUSTApp(App[None]):
             option_list.highlighted = index + 1
         self._update_marked_title(option_list)
 
-    def _update_marked_title(self, option_list: OptionList | None = None) -> None:
-        if option_list is None:
-            controls = self._get_main_controls()
-            if controls is None:
-                return
+    def _marked_options(self) -> list[Option]:
+        """The Marked list's entries: the marked parameters' labels, in marking order (id = label)."""
+
+        labels = (self.catalog.label_of(name) for name in self.catalog.marked)
+        return [Option(label, id=label) for label in labels if label]
+
+    def _update_marked_title(self, _option_list: OptionList | None = None) -> None:
+        """Refill the Marked list below the parameter list (after any change of the marks), shown while some are."""
+
+        if not self._main_screen_active():
+            return
+        try:
+            marked_list = self.screen.query_one("#marked-list", MarkedList)
+        except NoMatches:
+            return
+        options = self._marked_options()
+        if [option.id for option in options] != [
+            marked_list.get_option_at_index(index).id for index in range(marked_list.option_count)
+        ]:
+            highlighted = marked_list.highlighted
+            marked_list.set_options(options)
+            if options and highlighted is not None:
+                marked_list.highlighted = min(highlighted, len(options) - 1)
+        marked_list.border_title = f"Marked ({len(options):,})"
+        if not options and marked_list.has_focus:
+            self._focus_parameter_list()  # it disappears
+        marked_list.display = bool(options)
+
+    def unmark_highlighted_marked(self) -> None:
+        """Space in the Marked list: unmark its highlighted parameter (also its ✓ in the parameter list)."""
+
+        if not self._main_screen_active():
+            return
+        try:
+            marked_list = self.screen.query_one("#marked-list", MarkedList)
+        except NoMatches:
+            return
+        index = marked_list.highlighted
+        if index is None:
+            return
+        label = marked_list.get_option_at_index(index).id or ""
+        name = self.catalog.name_of(label)
+        if name is None or not self.catalog.set_mark(name, False):
+            return
+        controls = self._get_main_controls()
+        if controls is not None:
             option_list = controls[1]
-        option_list.border_title = f"{len(self.catalog.marked)} marked" if self.catalog.marked else None
+            try:  # a marked entry has its label as id
+                option_list.replace_option_prompt_at_index(option_list.get_option_index(label), label)
+            except OptionDoesNotExist:
+                pass  # not in the list shown now
+        self._update_marked_title()
+
+    def _focus_parameter_list(self) -> None:
+        controls = self._get_main_controls()
+        if controls is not None:
+            controls[1].focus()
 
     def mark_shown(self, mark: bool) -> None:
         """Mark (`a`) or unmark (`c`) every parameter in the list shown now; marks of other parameters stay."""

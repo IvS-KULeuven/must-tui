@@ -91,12 +91,15 @@ than 20 new parameters it asks first, and more than 200 are refused (refine the 
 mode, where the list isn't filtered. Picking a single parameter meanwhile doesn't cancel it.
 
 When the parameters you want aren't one search, mark them: with the parameter list focused, **Space** marks the
-highlighted parameter (shown with a ✓, and the list's border counts the marked ones) and moves on to the next;
-Space again unmarks it. Marks stay while you change the search or the group. **Ctrl+Y** ("Plot marked
-parameters", also in the command palette) plots the marked parameters in the order you marked them, the same way
-as Ctrl+T. The marks stay after plotting. More keys while the parameter list has focus (the footer shows them
-then): **a** marks every parameter in the list shown, **c** unmarks those, and **C** (Shift+C) removes all marks,
-also those of parameters not in the list shown ("Clear marks" in the command palette does the same).
+highlighted parameter (shown with a ✓) and moves on to the next; Space again unmarks it. The **Marked** list below
+the parameter list shows every marked parameter, also those outside the current search or group, in the order you
+marked them (up to 6 lines, then it scrolls); it appears with the first mark. In it, Enter picks the highlighted
+parameter as in the parameter list, Space unmarks it, and **C** removes all marks. Marks stay while you change the
+search or the group. **Ctrl+Y** ("Plot marked parameters", also in the command palette) plots the marked parameters
+in the order you marked them, the same way as Ctrl+T. The marks stay after plotting. More keys while the parameter
+list has focus (the footer shows them then): **a** marks every parameter in the list shown, **c** unmarks those, and
+**C** (Shift+C) removes all marks, also those of parameters not in the list shown ("Clear marks" in the command
+palette does the same).
 
 ### Parameter Info
 

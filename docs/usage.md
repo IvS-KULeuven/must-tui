@@ -262,9 +262,9 @@ samples to a CSV file. The dialog proposes a file name made of the parameter nam
 current directory, or after a save in the folder of the last file saved (only while the app runs: each start
 begins in the current directory again); you can type another path (`~` works).
 
-The file has one row per sample: `time_utc,parameter,value`, the time in ISO 8601, UTC, with
-milliseconds (e.g. `2026-12-14T08:57:34.123`), the rows per parameter and by time. One row per sample
-rather than a column per parameter, since each parameter has its own timestamps.
+The file has one row per sample: `time_utc,parameter,value`, the time in UTC. Its structure, and how to read
+it for analysis (pandas, polars, putting parameters on a common time base), are described in
+[Working with the data](caveats.md#the-csv-files).
 
 - By default it saves all samples fetched for the plot, also those outside the time range shown, at full
   resolution (the TUI plot draws at most 1,000 points per parameter, the file has them all). Nothing is

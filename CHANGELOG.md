@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fetched for the plot, at full resolution; optionally each parameter's full data range on MUST, fetched again for
   the file (with a warning; `Escape` stops it). The next save proposes the same folder, until the app stops. A
   plugin command can no longer use `Ctrl+S`.
+- A new documentation page, "Working with the data", explains the CSV files and how to read them for analysis
+  (pandas, polars), and what to know about the values: UTC, units, incomplete data, the downsampled TUI plot.
 
 ## [0.7.0] - 2026-12-16
 

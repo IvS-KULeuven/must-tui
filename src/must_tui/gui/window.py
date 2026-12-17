@@ -158,8 +158,11 @@ def qt_key(key: str) -> str:
     return "+".join(part(name) for name in key.split("+"))
 
 
-MARKED_TOOLTIP_NAMES = 30
-"""How many marked names the "N marked" label's tooltip lists."""
+MARKED_ROWS = 6
+"""How many rows the Marked list shows before it scrolls (until the user drags the splitter above it)."""
+
+CLEAR_MARKS_CONFIRM = 5
+"""Clearing more marks than this asks first."""
 
 
 class ParameterListModel(QAbstractListModel):
@@ -305,11 +308,35 @@ class MainWindow(QMainWindow):
         self.list_view.setUniformItemSizes(True)
         self.list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_view.activated.connect(lambda _index: self.plot_selected())
-        self.list_view.selectionModel().currentChanged.connect(self._current_changed)
+        self.list_view.selectionModel().currentChanged.connect(
+            lambda current, _previous: self._current_changed(self.list_model, current)
+        )
+        # The marked parameters, all of them (also outside the search and group), in marking order.
+        self.marked_model = ParameterListModel(self.catalog, self._marks_changed, self)
+        self.marked_view = ParameterListView(lambda: self.toggle_marks_selected(self.marked_view))
+        self.marked_view.setModel(self.marked_model)
+        self.marked_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.marked_view.customContextMenuRequested.connect(self._show_marked_menu)
+        self.marked_view.setUniformItemSizes(True)
+        self.marked_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.marked_view.activated.connect(lambda _index: self.plot_selected(self.marked_view))
+        self.marked_view.selectionModel().currentChanged.connect(
+            lambda current, _previous: self._current_changed(self.marked_model, current)
+        )
+        self.marked_title = QLabel("")
+        self.marked_title.setStyleSheet("QLabel { font-weight: bold; }")
+        self.fold_button = QToolButton()
+        self.fold_button.setCheckable(True)
+        self.fold_button.setAutoRaise(True)
+        self.fold_button.setArrowType(Qt.ArrowType.DownArrow)
+        self.fold_button.setToolTip("Fold the Marked list to this line, or unfold it")
+        self.fold_button.toggled.connect(self._fold_marked)
+        self.clear_marks_button = QPushButton("Clear")
+        self.clear_marks_button.setToolTip(f"Unmark all (asks first for more than {CLEAR_MARKS_CONFIRM})")
+        self.clear_marks_button.clicked.connect(self.ask_clear_marks)
         self.plot_selected_button = QPushButton("Plot selected")
         self.plot_selected_button.setToolTip("Enter or double-click in the list; Ctrl/Shift-click selects several")
         self.plot_selected_button.clicked.connect(self.plot_selected)
-        self.marked_label = QLabel("")
         self.plot_marked_button = QPushButton("Plot marked")
         self.plot_marked_button.setToolTip(
             "Ctrl+M. Mark parameters with their checkbox, Space or the list's right-click menu; marks stay when\n"
@@ -354,13 +381,40 @@ class MainWindow(QMainWindow):
         list_layout.setContentsMargins(0, 0, 0, 0)
         list_layout.addLayout(top_row)
         list_layout.addLayout(search_row)
-        list_layout.addWidget(self.list_view, 1)
+        marked_header = QHBoxLayout()
+        marked_header.setContentsMargins(0, 0, 0, 0)
+        marked_header.addWidget(self.fold_button)
+        marked_header.addWidget(self.marked_title, 1)
+        marked_header.addWidget(self.plot_marked_button)
+        marked_header.addWidget(self.clear_marks_button)
+        self.marked_header = QWidget()
+        self.marked_header.setLayout(marked_header)
+        self.marked_panel = QWidget()
+        marked_layout = QVBoxLayout(self.marked_panel)
+        marked_layout.setContentsMargins(0, 0, 0, 0)
+        marked_layout.setSpacing(2)
+        marked_layout.addWidget(self.marked_header)
+        marked_layout.addWidget(self.marked_view, 1)
+        # The results with their count, and below them the Marked list: a first mark shortens the results at the
+        # bottom instead of shifting them down (user: shifting was confusing).
+        results_panel = QWidget()
+        results_layout = QVBoxLayout(results_panel)
+        results_layout.setContentsMargins(0, 0, 0, 0)
+        results_layout.addWidget(self.list_view, 1)
         list_row = QHBoxLayout()
         list_row.addWidget(self.match_label, 1)
-        list_row.addWidget(self.marked_label)
-        list_row.addWidget(self.plot_marked_button)
         list_row.addWidget(self.plot_selected_button)
-        list_layout.addLayout(list_row)
+        results_layout.addLayout(list_row)
+        self.lists_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.lists_splitter.setChildrenCollapsible(False)
+        self.lists_splitter.addWidget(results_panel)
+        self.lists_splitter.addWidget(self.marked_panel)
+        self.lists_splitter.setStretchFactor(0, 1)
+        self.lists_splitter.setStretchFactor(1, 0)
+        self.lists_splitter.splitterMoved.connect(self._marked_panel_moved)
+        self._marked_auto_size = True
+        """The Marked list's height follows the number of marks, until the user drags the splitter."""
+        list_layout.addWidget(self.lists_splitter, 1)
         self._show_search_mode()
         self._show_marks()
         left = QSplitter(Qt.Orientation.Vertical)
@@ -505,7 +559,7 @@ class MainWindow(QMainWindow):
         if self.plugin is not None:
             await self._apply_plugin_parameters()
         self.catalog.rebuild(self._describe())  # drops marks of parameters that are gone
-        self._show_marks()
+        self._marks_changed()
         self._update_group_select()
         self._update_status()
         await self._search()
@@ -781,16 +835,18 @@ class MainWindow(QMainWindow):
         self.catalog.apply_group_filter()
         self._run("search", self._search(), exclusive=True)
 
-    def selected_names(self) -> list[str]:
-        """The MIB names of the selected list entries, in list order."""
+    def selected_names(self, view: QListView | None = None) -> list[str]:
+        """The MIB names of the selected entries of `view` (the parameter list, or the Marked list), in its order."""
 
-        rows = sorted(index.row() for index in self.list_view.selectionModel().selectedRows())
-        names = (self.catalog.name_of(self.list_model.labels[row]) for row in rows)
+        view = view or self.list_view
+        labels = view.model().labels
+        rows = sorted(index.row() for index in view.selectionModel().selectedRows())
+        names = (self.catalog.name_of(labels[row]) for row in rows if row < len(labels))
         return [name for name in names if name]
 
-    def _current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
-        if current.isValid():
-            name = self.catalog.name_of(self.list_model.labels[current.row()])
+    def _current_changed(self, model: ParameterListModel, current: QModelIndex) -> None:
+        if current.isValid() and current.row() < len(model.labels):
+            name = self.catalog.name_of(model.labels[current.row()])
             if name:
                 self.show_parameter_info(name)
 
@@ -945,8 +1001,8 @@ class MainWindow(QMainWindow):
 
     # --- plotting -------------------------------------------------------------------------------------------
 
-    def plot_selected(self) -> None:
-        names = self.selected_names()
+    def plot_selected(self, view: QListView | None = None) -> None:
+        names = self.selected_names(view)
         if names:
             self._run("plot", self.plot_parameters(names))
 
@@ -972,10 +1028,10 @@ class MainWindow(QMainWindow):
             self._marks_changed()
         return changed
 
-    def toggle_marks_selected(self) -> None:
+    def toggle_marks_selected(self, view: QListView | None = None) -> None:
         """Space: mark the selected parameters, or unmark them when all of them are marked."""
 
-        names = self.selected_names()
+        names = self.selected_names(view)
         if names:
             self.set_marks(names, not all(self.catalog.is_marked(name) for name in names))
 
@@ -983,17 +1039,85 @@ class MainWindow(QMainWindow):
         if self.catalog.clear_marks():
             self._marks_changed()
 
+    def ask_clear_marks(self) -> None:
+        """Unmark all; asks first for more than `CLEAR_MARKS_CONFIRM` marks."""
+
+        count = len(self.catalog.marked)
+        if count <= CLEAR_MARKS_CONFIRM:
+            self.clear_marks()
+            return
+
+        async def confirmed() -> None:
+            if await self.ask("Clear marks?", f"Unmark all {count} marked parameters?"):
+                self.clear_marks()
+
+        self._run("clear-marks", confirmed(), exclusive=True)
+
     def _marks_changed(self) -> None:
         self.list_model.marks_changed()
         self._show_marks()
+        # Not now: unticking a checkbox in the Marked list calls this from inside that list's own event handling,
+        # where resetting its model is asking for trouble.
+        QTimer.singleShot(0, self._refresh_marked)
+
+    def _refresh_marked(self) -> None:
+        """Fill the Marked list with the marked parameters, in marking order."""
+
+        labels = [self.catalog.label_of(name) for name in self.catalog.marked]
+        labels = [label for label in labels if label]
+        if labels != self.marked_model.labels:
+            self.marked_model.set_labels(labels)
+        self._size_marked_panel()
 
     def _show_marks(self) -> None:
-        marked = list(self.catalog.marked)
-        self.marked_label.setText(f"{len(marked):,} marked" if marked else "")
-        shown = marked[:MARKED_TOOLTIP_NAMES]
-        more = f"\n… and {len(marked) - len(shown):,} more" if len(marked) > len(shown) else ""
-        self.marked_label.setToolTip("\n".join(shown) + more)
-        self.plot_marked_button.setEnabled(bool(marked))
+        count = len(self.catalog.marked)
+        self.marked_title.setText(f"Marked ({count:,})")
+        self.plot_marked_button.setEnabled(bool(count))
+        self.clear_marks_button.setEnabled(bool(count))
+        if bool(count) != self.marked_panel.isVisibleTo(self):
+            self.marked_panel.setVisible(bool(count))
+            self._size_marked_panel()
+
+    def _fold_marked(self, folded: bool) -> None:
+        self.fold_button.setArrowType(Qt.ArrowType.RightArrow if folded else Qt.ArrowType.DownArrow)
+        self.marked_view.setVisible(not folded)
+        self._size_marked_panel()
+
+    def _marked_panel_moved(self, _position: int, _index: int) -> None:
+        self._marked_auto_size = False  # the user chose a height: keep it
+
+    def _size_marked_panel(self) -> None:
+        """The Marked list as high as its rows (at most `MARKED_ROWS`), or just its header when folded."""
+
+        if not self.marked_panel.isVisibleTo(self):
+            return
+        header = self.marked_header.sizeHint().height()
+        if self.fold_button.isChecked():
+            self.marked_panel.setMaximumHeight(header)
+            wanted = header
+        else:
+            self.marked_panel.setMaximumHeight(16_777_215)  # QWIDGETSIZE_MAX
+            if not self._marked_auto_size:
+                return
+            row = self.marked_view.sizeHintForRow(0) if self.marked_model.labels else self.fontMetrics().height()
+            rows = max(1, min(len(self.marked_model.labels), MARKED_ROWS))
+            wanted = header + 2 + rows * row + 2 * self.marked_view.frameWidth() + 2
+        total = sum(self.lists_splitter.sizes())
+        if total > wanted:
+            self.lists_splitter.setSizes([total - wanted, wanted])
+
+    def _show_marked_menu(self, position) -> None:
+        selected = self.selected_names(self.marked_view)
+        marked = len(self.catalog.marked)
+        menu = QMenu(self)
+        action = menu.addAction(f"Unmark selected ({len(selected):,})", lambda: self.set_marks(selected, False))
+        action.setEnabled(bool(selected))
+        action = menu.addAction(f"Plot selected ({len(selected):,})", lambda: self.plot_selected(self.marked_view))
+        action.setEnabled(bool(selected))
+        menu.addSeparator()
+        menu.addAction("Plot marked\tCtrl+M", self.plot_marked).setEnabled(bool(marked))
+        menu.addAction(f"Clear all marks ({marked:,})", self.ask_clear_marks).setEnabled(bool(marked))
+        menu.popup(self.marked_view.viewport().mapToGlobal(position))
 
     def _show_list_menu(self, position) -> None:
         selected = self.selected_names()
@@ -1009,7 +1133,7 @@ class MainWindow(QMainWindow):
         action.setEnabled(bool(shown))
         action = menu.addAction(f"Unmark all shown ({shown:,})", lambda: self.set_marks(self._shown_names(), False))
         action.setEnabled(bool(shown))
-        action = menu.addAction(f"Clear all marks ({marked:,})", self.clear_marks)
+        action = menu.addAction(f"Clear all marks ({marked:,})", self.ask_clear_marks)
         action.setEnabled(bool(marked))
         menu.addSeparator()
         action = menu.addAction("Plot marked\tCtrl+M", self.plot_marked)

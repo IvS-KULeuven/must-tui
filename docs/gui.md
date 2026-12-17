@@ -47,8 +47,11 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
 - **Marks**: to plot parameters found with different searches together, mark them: the checkbox in front of a
   parameter, `Space` (marks the selected ones, or unmarks them when all are marked), or the list's right-click
   menu (mark or unmark the selected or all shown, clear all marks). Marks stay when the search or the group
-  changes; below the list, how many are marked (hover for which). *Plot marked* (`Ctrl+M`) plots them; the marks
-  stay. As in the TUI, the marks last until `must-gui` stops.
+  changes; as in the TUI, they last until `must-gui` stops. The **Marked** list below the parameter list shows
+  them all, also those outside the current search or group, in marking order (up to 6 rows, then it scrolls; drag
+  the line above it for more, or fold it with ▾). Select one there to see its info; `Enter` or double-click plots
+  the selected ones; its checkbox or `Space` unmarks. Its header has *Plot marked* (`Ctrl+M`) and *Clear* (asks
+  first for more than 5 marks).
 - **Time range**: type the start and end (UTC) and press Enter or *Apply*. The fields accept what the TUI's do:
   `2025-10-01 12:00`, `now-6h`, `yesterday`, `end-2d`, … *Ranges* offers the presets, the selected parameter's
   data (all of it, or the last hour, 6 hours, … up to its last sample, from MUST's metadata) and the recent ranges.

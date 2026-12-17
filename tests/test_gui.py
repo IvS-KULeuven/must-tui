@@ -885,7 +885,7 @@ def test_marks_stay_across_searches_and_plot_together(monkeypatch, qt_app):
 
     async def test(window):
         window.time_range = DAY
-        assert not window.plot_marked_button.isEnabled() and window.marked_label.text() == ""
+        assert not window.plot_marked_button.isEnabled() and window.marked_panel.isHidden()
 
         # The checkbox (what clicking it does).
         await _search(window, "temp_a")
@@ -893,7 +893,7 @@ def test_marks_stay_across_searches_and_plot_together(monkeypatch, qt_app):
         assert model.flags(model.index(0)) & Qt.ItemFlag.ItemIsUserCheckable
         assert model.setData(model.index(0), Qt.CheckState.Checked.value, Qt.ItemDataRole.CheckStateRole)
         assert list(window.catalog.marked) == ["TEMP_A"]
-        assert window.marked_label.text() == "1 marked" and window.plot_marked_button.isEnabled()
+        assert window.marked_title.text() == "Marked (1)" and window.plot_marked_button.isEnabled()
 
         # Another search: the mark stays; Space marks the selection there.
         await _search(window, "volt")
@@ -902,8 +902,9 @@ def test_marks_stay_across_searches_and_plot_together(monkeypatch, qt_app):
         window.list_view.selectAll()
         QTest.keyClick(window.list_view, Qt.Key.Key_Space)
         assert list(window.catalog.marked) == ["TEMP_A", "VOLT_C"]
-        assert window.marked_label.text() == "2 marked"
-        assert "TEMP_A\nVOLT_C" == window.marked_label.toolTip()
+        assert window.marked_title.text() == "Marked (2)"
+        await asyncio.sleep(0.01)  # the Marked list is refreshed right after
+        assert window.marked_model.labels == ["TEMP_A [Temp A]", "VOLT_C [no description]"]
 
         await _search(window, "")
         assert checked(window) == ["TEMP_A [Temp A]", "VOLT_C [no description]"]
@@ -1194,5 +1195,114 @@ def test_offline_the_full_range_can_not_be_chosen(monkeypatch, qt_app):
         window.open_save_dialog()
         assert not window._save_dialog.full_range_box.isEnabled()
         assert Path(window._save_dialog.path_edit.text()).parent == Path.cwd()  # a new window: not remembered
+
+    _run(qt_app, test)
+
+
+MANY = {f"PAR_{i}": {"description": f"Par {i}"} for i in range(8)}
+
+
+def test_the_marked_list_shows_every_mark_above_the_results(monkeypatch, qt_app):
+    """User: the only way to see the marked parameters was hovering over "N marked"."""
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    requests, _ = _fake_must(monkeypatch, catalog=MANY)
+    answers = []
+
+    async def fake_ask(_title, _question):
+        return answers.pop(0)
+
+    async def settle():
+        await asyncio.sleep(0.01)  # the Marked list is refreshed right after a mark changes
+
+    async def test(window):
+        monkeypatch.setattr(window, "ask", fake_ask)
+        window.resize(1200, 800)
+        window.show()  # not _activate(): keys go to the lists directly, no window shortcut is used
+        assert window.marked_panel.isHidden()
+
+        # Marks from two searches and outside the group: all in the Marked list, in marking order.
+        await _search(window, "par_3")
+        QApplication.processEvents()
+
+        def list_geometry():
+            return window.list_view.mapTo(window, window.list_view.rect().topLeft()), window.list_view.height()
+
+        (top, height) = list_geometry()
+        window.set_marks(["PAR_3"], True)
+        await settle()
+        QApplication.processEvents()
+        # The first mark doesn't shift the results down (user: confusing): they get shorter at the bottom.
+        assert list_geometry()[0] == top and list_geometry()[1] < height
+        await _search(window, "par_1")
+        window.set_marks(["PAR_1"], True)
+        window.catalog.set_groups({"low": frozenset({"PAR_0", "PAR_1"})})
+        window._update_group_select()
+        window.select_group("low")
+        await _search(window, "")
+        await settle()
+        assert window.marked_panel.isVisible() and window.marked_title.text() == "Marked (2)"
+        assert window.marked_model.labels == ["PAR_3 [Par 3]", "PAR_1 [Par 1]"]
+        assert "PAR_3 [Par 3]" not in window.list_model.labels  # not in the group, still in the Marked list
+        panel = window.marked_panel.mapTo(window, window.marked_panel.rect().topLeft()).y()
+        results_bottom = window.match_label.mapTo(window, window.match_label.rect().bottomLeft()).y()
+        assert panel > results_bottom  # below the results and their count
+        rows = window.marked_view.viewport().height() // window.marked_view.sizeHintForRow(0)
+        assert rows >= 2  # high enough for its rows
+
+        # Selecting in the Marked list shows the info; Enter plots the selected ones.
+        window.marked_view.setFocus()
+        window.marked_view.setCurrentIndex(window.marked_model.index(0))
+        assert window.info_name == "PAR_3"
+        QTest.keyClick(window.marked_view, Qt.Key.Key_Return)
+        await window._tasks["plot"]
+        assert window.plot_model.names() == ["PAR_3"]
+
+        # Unticking a checkbox in the Marked list unmarks: gone there, and unticked in the results.
+        model = window.marked_model
+        assert model.setData(model.index(1), Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
+        await settle()
+        assert window.marked_model.labels == ["PAR_3 [Par 3]"] and list(window.catalog.marked) == ["PAR_3"]
+        row = window.list_model.labels.index("PAR_1 [Par 1]")
+        assert window.list_model.data(window.list_model.index(row), Qt.ItemDataRole.CheckStateRole) \
+            == Qt.CheckState.Unchecked
+
+        # Space in the Marked list unmarks the selected ones; the last one hides it.
+        window.marked_view.selectAll()
+        QTest.keyClick(window.marked_view, Qt.Key.Key_Space)
+        await settle()
+        assert window.catalog.marked == {} and window.marked_panel.isHidden()
+
+        # Folding leaves the header line.
+        window.set_marks(["PAR_0"], True)
+        await settle()
+        window.fold_button.setChecked(True)
+        assert window.marked_view.isHidden() and window.marked_panel.height() <= window.marked_header.height() + 4
+        window.fold_button.setChecked(False)
+        assert window.marked_view.isVisible()
+
+        # Clear: at most 5 at once without asking; more asks first.
+        window.ask_clear_marks()
+        assert window.catalog.marked == {}
+        window.select_group(None)
+        await _search(window, "")
+        window.set_marks(window._shown_names(), True)  # 8
+        answers.append(False)
+        window.clear_marks_button.click()
+        await window._tasks["clear-marks"]
+        assert len(window.catalog.marked) == 8
+        answers.append(True)
+        window.clear_marks_button.click()
+        await window._tasks["clear-marks"]
+        assert window.catalog.marked == {}
+
+        # A parameter that is gone after a rebuild (e.g. a previous plugin's derived one) leaves the Marked list.
+        window.set_marks(["PAR_7"], True)
+        del window.catalog.parameters["PAR_7"]
+        await window._apply_catalog()
+        await settle()
+        assert window.catalog.marked == {} and window.marked_panel.isHidden()
 
     _run(qt_app, test)

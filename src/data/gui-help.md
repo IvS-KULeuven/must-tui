@@ -42,8 +42,13 @@ many samples are plotted.
 To plot parameters found with different searches together, mark them: click the checkbox in front of a parameter,
 press `Space` (marks the selected parameters, or unmarks them when all of them are marked), or use the list's
 right-click menu (mark or unmark the selected or all shown parameters, clear all marks). Marks stay when the search
-or the group changes; below the list, how many are marked (hover over it for which). **Plot marked** (`Ctrl+M`)
-plots them; the marks stay until you clear them or must-gui stops.
+or the group changes, until you clear them or must-gui stops.
+
+The **Marked** list below the parameter list shows every marked parameter, also those outside the current search
+or group, in the order they were marked; it appears with the first mark. In it, as in the parameter list: select
+one to see its info, `Enter` or double-click plots the selected ones, its checkbox or `Space` unmarks (right-click
+for more). Its header has **Plot marked** (`Ctrl+M`, plots them all), **Clear** (unmarks all; asks first for more
+than 5) and ▾ to fold the list to that line. Drag the line between the two lists to make it taller.
 
 ## Time range
 

@@ -29,6 +29,8 @@ class ParameterCatalog:
         self.derived: dict[str, DerivedParameter] = {}
         """The plugin's derived parameters by name (never in `parameters`: that one is MUST's)."""
         self.label_to_name: dict[str, str] = {}
+        self.name_to_label: dict[str, str] = {}
+        """The reverse of `label_to_name` (see `label_of()`)."""
         """Parameter label (`"NAME [description]"`) → MIB name, for MUST's and the derived parameters."""
         self.descriptions: dict[str, str] = {}
         """MIB name → the description in its label (separately searchable, see `SearchFields`)."""
@@ -91,7 +93,8 @@ class ParameterCatalog:
             self.label_to_name[f"{name} [{description}]"] = name
 
         self.all_labels = sorted(self.label_to_name.keys())
-        known = set(self.label_to_name.values())
+        self.name_to_label = {name: label for label, name in self.label_to_name.items()}
+        known = set(self.name_to_label)
         self.marked = {name: None for name in self.marked if name in known}
         self.all_search_fields = [self.search_fields_for(label) for label in self.all_labels]
         self.apply_group_filter()
@@ -144,6 +147,11 @@ class ParameterCatalog:
         """The MIB name of a parameter label; `None` for anything else."""
 
         return self.label_to_name.get(label)
+
+    def label_of(self, name: str) -> str | None:
+        """The list label of a parameter (e.g. for the marked ones); `None` for an unknown name."""
+
+        return self.name_to_label.get(name)
 
     def names(self) -> set[str]:
         """Every known parameter name: MUST's and the derived ones."""

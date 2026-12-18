@@ -6,7 +6,7 @@ A plugin is found by the name in the mission's `plugin` setting (config `mission
 
 ```toml
 [project.entry-points."must_tui.plugins"]
-plato = "pcot.must_tui_plugin:create_plugin"
+plato = "must_tui_plato.plugin:create_plugin"
 ```
 
 The entry point is a callable (a function or a class) that takes a `PluginContext` and returns the plugin object.

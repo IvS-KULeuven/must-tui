@@ -56,6 +56,9 @@ class FetchResult:
     content: bytes | None
     etag: str | None = None
     last_modified: str | None = None
+    location: str | None = None
+    """Optional: where the fetcher found the MIB, for the user (e.g. the file a plugin picked for its source);
+    shown by F9 as "Fetched from". Read with `getattr`, so a plugin's own result class may leave it out."""
 
 
 MibFetcher = Callable[[str, dict[str, Any]], Awaitable[FetchResult]]
@@ -85,6 +88,9 @@ class MibLoadResult:
     """For a merged result: the result per source, in the configured order."""
     location: str | None = None
     """The file the PCF was read from: a path, `<archive> → <member>`, or the cached copy of a remote source."""
+    fetched_from: str | None = None
+    """For a remote source: where the fetcher found the MIB (`FetchResult.location`, `→ <member>` for an archive),
+    kept with the cached copy; `None` when the fetcher didn't say."""
     modified_at: datetime.datetime | None = None
     """For a local source: the modification time of the file read (the archive for an archive), UTC."""
     version: dict[str, str] | None = None
@@ -126,16 +132,42 @@ def _local_path(source: str) -> Path:
     return Path(source).expanduser()
 
 
+def _source_type_hint(source: str, exc: Exception) -> str:
+    """For a missing local file that looks like a mistyped source type (`pcot_cal:`, `htps:/…`): the known types."""
+
+    if not isinstance(exc, FileNotFoundError) or ":" not in source.split("/", 1)[0] or _scheme(source):
+        return ""
+    known = ", ".join(f"{scheme}:" for scheme in sorted(_FETCHERS))
+    return (f". If {source.split(':', 1)[0]}: was meant as a source type: the known ones are {known} (a plugin "
+            "adds its own; letters, digits, + - . only, no _)")
+
+
 def _is_archive(name: str) -> bool:
     return name.lower().endswith(ARCHIVE_SUFFIXES)
+
+
+def _archive_kind(content: bytes, name: str) -> str | None:
+    """`"zip"` or `"tar"` (also compressed) when `content` is an archive, else `None` (a plain PCF). By `name`'s
+    suffix, else by the content's first bytes: a fetcher's source need not end in `.zip` (e.g. a plugin's
+    `pcot-cal:`), and a PCF is text, which never starts like a zip, gzip, bzip2 or xz file."""
+
+    lower = name.lower()
+    if lower.endswith(".zip"):
+        return "zip"
+    if _is_archive(lower):
+        return "tar"
+    if content.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+        return "zip"
+    if content.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")) or content[257:262] == b"ustar":
+        return "tar"
+    return None
 
 
 def _archive_members(content: bytes, name: str) -> list[tuple[str, Callable[[], bytes]]]:
     """The files in archive `content` as `(member name, reader)`, in archive order. Raises `ValueError`."""
 
-    lower = name.lower()
     try:
-        if lower.endswith(".zip"):
+        if _archive_kind(content, name) == "zip":
             archive = zipfile.ZipFile(io.BytesIO(content))
             return [
                 (info.filename, lambda info=info: archive.read(info))
@@ -166,7 +198,7 @@ def extract_mib_files(content: bytes, name: str) -> tuple[bytes, str | None, byt
         ValueError: when an archive has no `pcf.dat`, or can't be read.
     """
 
-    if not _is_archive(name):
+    if _archive_kind(content, name) is None:
         return content, None, None
     try:
         members = _archive_members(content, name)
@@ -331,11 +363,23 @@ def _remote_result(
     """A result for a remote source, read from (or just written to) its cached copy in `cache_dir`."""
 
     location = str(cache_dir / PCF_FILE_NAME)
-    if meta.get("member"):
-        location += f" (from {meta['member']})"
+    member = meta.get("member")
+    fetched_from = meta.get("location") if isinstance(meta.get("location"), str) else None
+    if member:
+        fetched_from = f"{fetched_from} → {member}" if fetched_from else None
+        if fetched_from is None:
+            location += f" (from {member})"
     version = meta.get("vdf") if isinstance(meta.get("vdf"), dict) else None
     return MibLoadResult(
-        pcf, origin, source, fetched_at, stale=stale, warning=warning, location=location, version=version
+        pcf,
+        origin,
+        source,
+        fetched_at,
+        stale=stale,
+        warning=warning,
+        location=location,
+        version=version,
+        fetched_from=fetched_from,
     )
 
 
@@ -360,7 +404,7 @@ async def _load_source(
         try:
             return await _read_local(source)
         except (OSError, ValueError) as exc:
-            return _failed(source, f"Could not read the MIB from {source}: {exc}")
+            return _failed(source, f"Could not read the MIB from {source}: {exc}{_source_type_hint(source, exc)}")
 
     fetcher = _FETCHERS.get(scheme)
     if fetcher is None:
@@ -405,6 +449,7 @@ async def _load_source(
             "sha256": hashlib.sha256(pcf_content).hexdigest() if pcf_content is not None else meta.get("sha256"),
             "member": member,
             "vdf": version,
+            "location": getattr(result, "location", None) or (meta.get("location") if result.content is None else None),
         }
         try:
             await asyncio.to_thread(_write_cache, cache_dir, pcf_content, new_meta)
@@ -627,8 +672,11 @@ def mib_info_markdown(profile: MissionProfile, result: MibLoadResult, refresh_hi
         lines.append(f"## {item.position}. {title}" if len(overview) > 1 else f"## {title}")
         lines.append("")
         rows = [("Type", _ORIGIN_DESCRIPTIONS.get(part.origin, part.origin) + (" (stale)" if part.stale else ""))]
+        if part.fetched_from:
+            rows.append(("Fetched from", f"`{part.fetched_from}`"))
         if part.location:
-            rows.append(("File", f"`{part.location}`"))
+            label = "Cached copy" if part.origin in ("downloaded", "cache") else "File"
+            rows.append((label, f"`{part.location}`"))
         if part.modified_at is not None:
             rows.append(("File modified", _format_time(part.modified_at)))
         if part.fetched_at is not None:

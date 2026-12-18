@@ -31,9 +31,6 @@ must-gui = "must_tui.gui.__main__:main"  # needs the gui extra
 generic = "must_tui.generic_plugin:create_plugin"
 
 [project.optional-dependencies]
-pcot = [
-    "plato-pcot-scripts",
-]
 docs = [
     "mkdocs>=1.6.0",
     "mkdocs-material>=9.6.0",
@@ -52,7 +49,6 @@ gui = [
 package = true
 
 [tool.uv.sources]
-plato-pcot-scripts = { git = "ssh://git@github.com/IvS-KULeuven/plato-pcot-scripts.git", branch = "main" }
 cgse-common = { path = "../cgse/libs/cgse-common", editable = true }
 
 [tool.hatch.build.targets.wheel]

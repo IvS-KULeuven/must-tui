@@ -49,7 +49,7 @@ A plugin package registers a function (or class) in the `must_tui.plugins` entry
 
 ```toml
 [project.entry-points."must_tui.plugins"]
-plato = "pcot.must_tui_plugin:create_plugin"
+plato = "must_tui_plato.plugin:create_plugin"
 ```
 
 The name on the left (`plato`) is what the config's `plugin` refers to. must-tui calls `create_plugin(context)` once,
@@ -83,7 +83,7 @@ A hook that raises an exception is logged and not called again in that session.
 |---|---|---|
 | `name` | at load | The name shown to the user (default: the entry-point name). |
 | `api_version` | at load | The plugin API version it needs (default 1). A newer one than must-tui's is not loaded. |
-| `mib_fetchers()` | at load | Extra MIB source types: `{"sftp": fetch}`. `fetch(source, cached_meta)` is an `async` function returning an object with `content` (bytes, or `None` when the cached copy is still current), `etag` and `last_modified`; see `must_tui.mib_source.MibFetcher`. The downloaded file is cached like an `https://` source. |
+| `mib_fetchers()` | at load | Extra MIB source types: `{"sftp": fetch}`. `fetch(source, cached_meta)` is an `async` function returning an object with `content` (bytes, or `None` when the cached copy is still current), `etag`, `last_modified` and optionally `location` (where it found the MIB, e.g. the file it picked: shown by F9 as "Fetched from", also for the cached copy); see `must_tui.mib_source.MibFetcher`. The downloaded file is cached like an `https://` source; it may be a `pcf.dat` or an archive with one (zip or tar, recognised by its content, so the source needs no `.zip` suffix). |
 | `parameter_description(mib_name, metadata, mib_info)` | per parameter, whenever the catalog or the MIB is (re)loaded | The description shown in brackets after the name in the parameter list (and searched). `metadata` is the parameter's MUST metadata, `mib_info` its PCF fields (empty when the MIB doesn't have it). Return `None` to keep must-tui's own choice. Called for every parameter, so keep it fast. |
 
 | `parameter_groups(catalog, mib)` | after every catalog or MIB (re)load, on a worker thread | Named groups of parameters, offered in a selector next to the search field: `{"Camera N1": ["NC01A001", …], …}`, shown in this order. `catalog` maps the MIB names known to MUST to their metadata, `mib` the loaded PCF (MIB name → fields). Members are MIB names; names that aren't in the catalog are ignored, and the selector shows per group how many are. An invalid group is logged and left out. |

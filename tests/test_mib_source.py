@@ -611,3 +611,51 @@ def test_f9_opens_the_mib_info_dialog_inside_the_screen(monkeypatch, tmp_path, s
         assert not isinstance(app.screen, MibInfoDialog)
 
     _start_app(monkeypatch, profile(str(tmp_path)), check, size=size)
+
+
+def test_an_archive_is_recognised_by_its_content_when_the_source_has_no_suffix(fake_fetcher):
+    """A plugin's source type need not end in `.zip` (e.g. PLATO's `pcot-cal:`): the archive is read anyway."""
+
+    vdf = b"PTODB051\t30.11.26_PFM\t0\t51\t0\n"
+    for archive in (zip_bytes({"MIB/pcf.dat": PCF_V1, "MIB/vdf.dat": vdf}), tar_gz({"MIB/pcf.dat": PCF_V1})):
+        assert extract_pcf(archive, "") == PCF_V1
+    assert mib_source.extract_mib_files(PCF_V1, "")[1] is None  # a plain PCF stays one
+
+    fake_fetcher["responses"] = [mib_source.FetchResult(zip_bytes({"MIB/pcf.dat": PCF_V1, "MIB/vdf.dat": vdf}))]
+    result = load(profile("test:"))
+    assert result.origin == "downloaded" and len(result.pcf) == 2
+    assert json.loads((cache_dir("test:") / "meta.json").read_text())["member"] == "MIB/pcf.dat"
+
+
+def test_a_mistyped_source_type_gets_a_hint(monkeypatch):
+    """User: "pcot_cal:" (an underscore isn't allowed in a URL scheme) was read as a local file name."""
+
+    monkeypatch.setitem(mib_source._FETCHERS, "pcot-cal", lambda *_args: None)
+    result = load(profile("pcot_cal:"))
+    assert "No such file" in result.warning and "pcot-cal:" in result.warning and "no _" in result.warning
+    assert "source type" not in load(profile("/nope/pcf.dat")).warning  # a plain path: no hint
+
+
+def test_f9_shows_where_the_fetcher_found_the_mib_also_from_the_cache(fake_fetcher):
+    """User: F9 named only the cached copy; for `pcot-cal:` the user wants the zip that was picked."""
+
+    archive = zip_bytes({"MIB/pcf.dat": PCF_V1})
+    zip_path = "/cal/mib/MIB_30.11.26_PFM.zip"
+    fake_fetcher["responses"] = [
+        mib_source.FetchResult(archive, etag="e1", location=zip_path),
+        mib_source.FetchResult(None, etag="e1"),  # not modified, says no location: the stored one stays
+    ]
+    prof = profile("test:", max_age=datetime.timedelta(0))
+    expected = f"{zip_path} → MIB/pcf.dat"
+
+    downloaded = load(prof)
+    assert downloaded.fetched_from == expected
+    assert downloaded.location == str(cache_dir("test:") / "pcf.dat")
+    cached = load(prof, allow_stale=True)
+    assert cached.origin == "cache" and cached.fetched_from == expected
+    not_modified = load(prof)
+    assert not_modified.origin == "downloaded" and not_modified.fetched_from == expected
+
+    text = mib_source.mib_info_markdown(prof, cached)
+    assert f"| Fetched from | `{expected}` |" in text
+    assert f"| Cached copy | `{cached.location}` |" in text

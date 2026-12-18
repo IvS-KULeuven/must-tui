@@ -127,34 +127,13 @@ def parse_vdf_lines(lines: Iterable[str]) -> dict[str, str] | None:
 
 
 async def _main(pcf_path: Path) -> None:
-    from egse.env import setup_env
-    from pcot import get_camera_setup
-    from pcot.setup import load_setup
-
-    setup_env()
-
     with Timer():
         pcf_content = await read_pcf(pcf_path)
 
     pcf = pcf_content["pcf"]
-    name_mapping = pcf_content["mapping"]
-
     rich.print(f"PCF contains {len(pcf)} entries.")
-    mib_name = name_mapping["NAEU1_CAM_N11_LCL 7_V"]
-    rich.print(pcf[mib_name])
-
-    setup = load_setup()
-    camera_setup = get_camera_setup("Brigand", setup)
-    rich.print(camera_setup)
-    mib_name = camera_setup.names.mib
-
-    rich.print(list(pcf.keys())[0:10])
-
-    pars_brigand = [f"{x:28s} {name_mapping[x]}" for x in name_mapping if x.startswith(mib_name)]
-    rich.print(f"Brigand has {len(pars_brigand)} parameters.")
-    rich.print(pars_brigand[0:10])
-
-    rich.print("Do this for all camera names!")
+    for mib_name in list(pcf)[:10]:
+        rich.print(mib_name, pcf[mib_name])
 
 
 if __name__ == "__main__":

@@ -816,7 +816,7 @@ source is also a starting point for a mission plugin.</p>
 <p>A plugin package registers a function (or class) in the <code>must_tui.plugins</code> entry-point group, in its
 <code>pyproject.toml</code>:</p>
 <pre><code class="language-toml">[project.entry-points.&quot;must_tui.plugins&quot;]
-plato = &quot;pcot.must_tui_plugin:create_plugin&quot;
+plato = &quot;must_tui_plato.plugin:create_plugin&quot;
 </code></pre>
 <p>The name on the left (<code>plato</code>) is what the config's <code>plugin</code> refers to. must-tui calls <code>create_plugin(context)</code> once,
 when the mission starts; <code>context.profile</code> is the mission's profile (its name, data provider and MIB sources) and
@@ -862,7 +862,7 @@ A hook that raises an exception is logged and not called again in that session.<
 <tr>
 <td><code>mib_fetchers()</code></td>
 <td>at load</td>
-<td>Extra MIB source types: <code>{"sftp": fetch}</code>. <code>fetch(source, cached_meta)</code> is an <code>async</code> function returning an object with <code>content</code> (bytes, or <code>None</code> when the cached copy is still current), <code>etag</code> and <code>last_modified</code>; see <code>must_tui.mib_source.MibFetcher</code>. The downloaded file is cached like an <code>https://</code> source.</td>
+<td>Extra MIB source types: <code>{"sftp": fetch}</code>. <code>fetch(source, cached_meta)</code> is an <code>async</code> function returning an object with <code>content</code> (bytes, or <code>None</code> when the cached copy is still current), <code>etag</code>, <code>last_modified</code> and optionally <code>location</code> (where it found the MIB, e.g. the file it picked: shown by F9 as "Fetched from", also for the cached copy); see <code>must_tui.mib_source.MibFetcher</code>. The downloaded file is cached like an <code>https://</code> source; it may be a <code>pcf.dat</code> or an archive with one (zip or tar, recognised by its content, so the source needs no <code>.zip</code> suffix).</td>
 </tr>
 <tr>
 <td><code>parameter_description(mib_name, metadata, mib_info)</code></td>

@@ -23,7 +23,8 @@ must-tui
 For a window instead of the terminal, install the `gui` extra (`uv tool install 'must-tui[gui]'`) and run
 `must-gui`; see `docs/gui.md`.
 
-By default, plotting stays in the TUI. You can toggle to a separate interactive matplotlib window from the plot controls or with `p` when running in a graphical desktop session.
+By default, plotting stays in the TUI. You can toggle to a separate interactive matplotlib window from the plot controls
+or with `F2` when running in a graphical desktop session.
 
 ## Development
 

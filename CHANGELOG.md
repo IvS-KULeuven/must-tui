@@ -7,38 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Your own parameter groups
+## [0.8.0] - 2026-12-18
 
-- Make parameter groups of your own, in the TUI and the GUI: add the marked parameters to a new or existing group
-  (`g` in the TUI's Marked list, *Add to group…* in the GUI). They are first in the group selector (★), next to a
-  plugin's groups, and also work without a plugin. Remove parameters, rename, delete (palette / *Groups* button).
-- "Mark parameters by name" marks a pasted list of MIB names or mnemonics, e.g. to make a group of.
-- Kept per mission in `~/.local/share/must-tui/<mission>/groups.json` (`$XDG_DATA_HOME`); plugins see them in
-  `CommandContext.groups`.
+### Added
 
-### MIB info in the GUI
+- Your own parameter groups, in the TUI and the GUI: add the marked parameters to a new or existing group (`g` in
+  the TUI's Marked list or "Add marked parameters to a group" in the command palette; *Add to group…* in the GUI).
+  They come first in the group selector (★), next to a plugin's groups, and also work without a plugin. Remove
+  parameters from them, rename or delete them (TUI: `Delete` in the list and the palette; GUI: the list's
+  right-click menu and the *Groups* button). Kept per mission, by MIB name, in
+  `~/.local/share/must-tui/<mission>/groups.json` (`$XDG_DATA_HOME`); must-tui and must-gui share them.
+- "Mark parameters by name" (TUI: command palette; GUI: *Groups → Mark by name…*) marks a pasted list of MIB names
+  or mnemonics (PCF_DESCR), e.g. to make a group of; it reports names not found and mnemonics of several parameters.
+- A **Marked** list below the parameter list, in the TUI and the GUI, shows every marked parameter (also outside
+  the current search or group), in marking order. Pick or plot from it, or unmark there (TUI: Enter, Space, `C`;
+  GUI: as in the parameter list, with *Plot marked*, *Add to group…* and *Clear*, which asks first above 5 marks).
+- Save the plotted data as CSV: `Ctrl+S` in the TUI (also in the command palette), *Save CSV…* (`Ctrl+S`) in the
+  GUI. One row per sample (`time_utc,parameter,value`, UTC): by default all samples fetched for the plot, at full
+  resolution; optionally each parameter's full data range on MUST, fetched again for the file (with a warning;
+  `Escape` stops it). The next save proposes the same folder, until the app stops.
+- GUI: `F9`, or a click on the MIB in the status bar, shows the MIB info, as `F9` does in the TUI: the sources,
+  files and versions, and which source overrides which.
+- A documentation page, "Working with the data", explains the CSV files and how to read them for analysis (pandas,
+  polars), and what to know about the values: UTC, units, incomplete data, the downsampled TUI plot.
 
-- `F9`, or a click on the MIB in the status bar, shows the MIB info, as `F9` does in the TUI: the sources, files and
-  versions, and which source overrides which.
+### Changed
 
-### Marked parameters
-
-- TUI: a **Marked** list below the parameter list shows every marked parameter (also outside the current search or
-  group), in marking order; Enter picks one, Space unmarks it, `C` unmarks all. It replaces the "N marked" count on
-  the list's border.
-- GUI: a **Marked** list below the parameter list shows every marked parameter (also outside the current search or
-  group), in marking order, with *Plot marked* and *Clear* (asks first for more than 5 marks); it replaces the
-  "N marked" label, whose tooltip was the only way to see them. Select, plot or unmark there as in the list.
-
-### Saving plot data
-
-- `Ctrl+S` in the TUI (also in the command palette) and *Save CSV…* (`Ctrl+S`) in the GUI save the plotted
-  parameters' samples to a CSV file, one row per sample (`time_utc,parameter,value`, UTC): by default all samples
-  fetched for the plot, at full resolution; optionally each parameter's full data range on MUST, fetched again for
-  the file (with a warning; `Escape` stops it). The next save proposes the same folder, until the app stops. A
-  plugin command can no longer use `Ctrl+S`.
-- A new documentation page, "Working with the data", explains the CSV files and how to read them for analysis
-  (pandas, polars), and what to know about the values: UTC, units, incomplete data, the downsampled TUI plot.
+- TUI: the Marked list replaces the "N marked" count on the parameter list's border; GUI: it replaces the "N marked"
+  label below the list, whose tooltip was the only way to see the marked parameters.
+- A plugin command can no longer use `Ctrl+S` (both front-ends) or `F9` (GUI; the TUI already reserved it).
+- Plugins: `CommandContext.groups` now also holds the user's own groups, before the plugin's.
 
 ## [0.7.0] - 2026-12-16
 
@@ -309,7 +307,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LoadingScreen` displayed during application initialization.
 - Status update messages during the login and bootstrap process.
 
-[Unreleased]: https://github.com/IvS-KULeuven/must-tui/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/IvS-KULeuven/must-tui/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.4.0...v0.5.0

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Your own parameter groups
+
+- Make parameter groups of your own, in the TUI and the GUI: add the marked parameters to a new or existing group
+  (`g` in the TUI's Marked list, *Add to group…* in the GUI). They are first in the group selector (★), next to a
+  plugin's groups, and also work without a plugin. Remove parameters, rename, delete (palette / *Groups* button).
+- "Mark parameters by name" marks a pasted list of MIB names or mnemonics, e.g. to make a group of.
+- Kept per mission in `~/.local/share/must-tui/<mission>/groups.json` (`$XDG_DATA_HOME`); plugins see them in
+  `CommandContext.groups`.
+
 ### MIB info in the GUI
 
 - `F9`, or a click on the MIB in the status bar, shows the MIB info, as `F9` does in the TUI: the sources, files and

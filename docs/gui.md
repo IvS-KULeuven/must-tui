@@ -38,6 +38,10 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
   the list: "best 100 of …"). A pattern like `T_CCD_VAL$` therefore needs *Regex* ticked. An invalid regular
   expression (often a half-typed one) is shown in red below the list, which keeps the previous matches.
 - **Groups**: with a plugin that defines parameter groups, the selector above the search field limits the list to one.
+  Your own groups (★, first in the selector) are made with the *Groups* button next to it: *Mark by name…* (paste
+  MIB names or mnemonics), *Add marked to group…* (also in the Marked list's header), and, with one of yours
+  selected, rename, delete, and *Remove selected* in the list's right-click menu. See
+  [Your own parameter groups](usage.md#your-own-parameter-groups).
 - **Info**: below the list, the selected parameter's MIB fields at once, and its metadata from MUST (data type,
   first and last sample, …) once the selection stays on it for a moment: moving through the list with the arrow
   keys doesn't send a request per row. With the parameter plotted, also how many samples are plotted.

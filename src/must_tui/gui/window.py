@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListView,
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
 from must_tui.catalog import ParameterCatalog
 from must_tui.csv_export import default_file_name, export_data, fetch_full_ranges, save_summary, write_csv
 from must_tui.gui.dialogs import AUTO, SaveDataDialog, YRangeDialog
+from must_tui.user_groups import UserGroups, user_groups_path
 from must_tui.datetimes import TimeRange, format_datetime, naive_utc, parse_datetime
 from must_tui.fetching import Fetcher
 from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async, mib_info_markdown
@@ -127,6 +129,9 @@ HELP_FILE = "data/gui-help.md"
 
 WINDOW_MARGIN = 8
 """Pixels between the window's edges and its content (and between the two panes)."""
+
+USER_GROUP_MARK = "★ "
+"""Before the user's own groups in the group selector."""
 
 GROUP_SELECT_MAX_ROWS = 20
 """Rows the group selector's dropdown shows at most; it scrolls for more."""
@@ -250,6 +255,8 @@ class MainWindow(QMainWindow):
         self.plugin: LoadedPlugin | None = None
         self.mib = MibLoadResult()
         self.catalog = ParameterCatalog()
+        self.user_groups = UserGroups(user_groups_path(None if profile.legacy else profile.name))
+        """The user's own parameter groups (see `user_groups`), loaded in `start()`."""
         self.fetcher = Fetcher(
             profile.data_provider, self.catalog, on_progress=self._show_progress, on_busy=self._busy_changed,
             stop_hint="",
@@ -297,6 +304,14 @@ class MainWindow(QMainWindow):
         self.group_select.setStyleSheet("QComboBox { combobox-popup: 0; }")
         self.group_select.setMaxVisibleItems(GROUP_SELECT_MAX_ROWS)
         self.group_select.currentIndexChanged.connect(self._group_changed)
+        self.groups_menu = QMenu(self)
+        self.groups_menu.setToolTipsVisible(True)
+        self.groups_menu.aboutToShow.connect(self._fill_groups_menu)
+        self.groups_button = QToolButton()
+        self.groups_button.setText("Groups")
+        self.groups_button.setToolTip("Your own parameter groups: make one from the marked parameters, and more")
+        self.groups_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.groups_button.setMenu(self.groups_menu)
         self.search_edit = QLineEdit()
         self.search_edit.setClearButtonEnabled(True)
         self.regex_box = QCheckBox("Regex")
@@ -341,6 +356,9 @@ class MainWindow(QMainWindow):
         self.clear_marks_button = QPushButton("Clear")
         self.clear_marks_button.setToolTip(f"Unmark all (asks first for more than {CLEAR_MARKS_CONFIRM})")
         self.clear_marks_button.clicked.connect(self.ask_clear_marks)
+        self.add_to_group_button = QPushButton("Add to group…")
+        self.add_to_group_button.setToolTip("Add the marked parameters to one of your groups, or to a new one")
+        self.add_to_group_button.clicked.connect(lambda: self._run("groups", self.add_marked_to_group()))
         self.plot_selected_button = QPushButton("Plot selected")
         self.plot_selected_button.setToolTip("Enter or double-click in the list; Ctrl/Shift-click selects several")
         self.plot_selected_button.clicked.connect(self.plot_selected)
@@ -379,6 +397,7 @@ class MainWindow(QMainWindow):
         top_row = QHBoxLayout()
         top_row.addWidget(self.plugin_button, 0, Qt.AlignmentFlag.AlignLeft)  # its own width, also without groups
         top_row.addWidget(self.group_select, 1)
+        top_row.addWidget(self.groups_button)
 
         search_row = QHBoxLayout()
         search_row.addWidget(self.search_edit, 1)
@@ -393,6 +412,7 @@ class MainWindow(QMainWindow):
         marked_header.addWidget(self.fold_button)
         marked_header.addWidget(self.marked_title, 1)
         marked_header.addWidget(self.plot_marked_button)
+        marked_header.addWidget(self.add_to_group_button)
         marked_header.addWidget(self.clear_marks_button)
         self.marked_header = QWidget()
         self.marked_header.setLayout(marked_header)
@@ -555,6 +575,9 @@ class MainWindow(QMainWindow):
             data_provider=self.profile.data_provider, ctx=ctx
         )
         self.catalog.parameters = parameters
+        await asyncio.to_thread(self.user_groups.load)
+        if self.user_groups.warning:
+            self._message(self.user_groups.warning, "warning")
         await self._apply_catalog()
         # The progress messages above replaced each warning at once: show them again, together.
         warnings, self._startup_warnings = self._startup_warnings, None
@@ -568,6 +591,7 @@ class MainWindow(QMainWindow):
 
         if self.plugin is not None:
             await self._apply_plugin_parameters()
+        self.catalog.set_user_groups(self.user_groups.groups)
         self.catalog.rebuild(self._describe())  # drops marks of parameters that are gone
         self._marks_changed()
         self._update_group_select()
@@ -847,7 +871,13 @@ class MainWindow(QMainWindow):
         select.blockSignals(True)
         select.clear()
         select.addItem(f"All parameters ({len(self.catalog.all_labels):,})", None)
-        for name, size in sizes:
+        user = [(name, size) for name, size in sizes if self.catalog.is_user_group(name)]
+        plugin = [(name, size) for name, size in sizes if not self.catalog.is_user_group(name)]
+        for name, size in user:
+            select.addItem(f"{USER_GROUP_MARK}{name} ({size:,})", name)
+        if user and plugin:
+            select.insertSeparator(select.count())
+        for name, size in plugin:
             select.addItem(f"{name} ({size:,})", name)
         select.setCurrentIndex(max(0, select.findData(self.catalog.group)) if self.catalog.group else 0)
         select.blockSignals(False)
@@ -1139,6 +1169,8 @@ class MainWindow(QMainWindow):
         action.setEnabled(bool(selected))
         menu.addSeparator()
         menu.addAction("Plot marked\tCtrl+M", self.plot_marked).setEnabled(bool(marked))
+        menu.addAction("Add marked to group…", lambda: self._run("groups", self.add_marked_to_group())) \
+            .setEnabled(bool(marked))
         menu.addAction(f"Clear all marks ({marked:,})", self.ask_clear_marks).setEnabled(bool(marked))
         menu.popup(self.marked_view.viewport().mapToGlobal(position))
 
@@ -1161,7 +1193,168 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         action = menu.addAction("Plot marked\tCtrl+M", self.plot_marked)
         action.setEnabled(bool(marked))
+        group = self.catalog.group
+        if self.catalog.is_user_group(group):
+            menu.addSeparator()
+            action = menu.addAction(f"Remove selected from '{group}' ({len(selected):,})",
+                                    self.remove_selected_from_group)
+            action.setEnabled(bool(selected))
         menu.popup(self.list_view.viewport().mapToGlobal(position))
+
+    # --- the user's groups (user_groups) ----------------------------------------------------------------------
+
+    def _fill_groups_menu(self) -> None:
+        menu = self.groups_menu
+        menu.clear()
+        marked = len(self.catalog.marked)
+        menu.addAction("Mark by name…", lambda: self._run("groups", self.ask_mark_by_names())).setToolTip(
+            "Mark parameters by their MIB names or mnemonics: paste a list"
+        )
+        action = menu.addAction(f"Add marked to group… ({marked:,})",
+                                lambda: self._run("groups", self.add_marked_to_group()))
+        action.setEnabled(bool(marked))
+        menu.addSeparator()
+        group = self.catalog.group
+        if self.catalog.is_user_group(group):
+            selected = len(self.selected_names())
+            action = menu.addAction(f"Remove selected from '{group}' ({selected:,})", self.remove_selected_from_group)
+            action.setEnabled(bool(selected))
+            menu.addAction(f"Rename '{group}'…", lambda: self._run("groups", self.rename_group()))
+            menu.addAction(f"Delete '{group}'…", lambda: self._run("groups", self.delete_group()))
+        else:
+            action = menu.addAction("Select one of your groups (★) to change it")
+            action.setEnabled(False)
+
+    async def ask_text(self, title: str, label: str, text: str = "", items: list[str] | None = None,
+                       multiline: bool = False) -> str | None:
+        """Ask for a text (`items`: an editable choice of these); `None` when cancelled. Not `exec()`: see `ask()`."""
+
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.setLabelText(label)
+        if items is not None:
+            dialog.setComboBoxItems(items)
+            dialog.setComboBoxEditable(True)
+        if multiline:
+            dialog.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+            dialog.resize(500, 400)
+        dialog.setTextValue(text)
+        answer: asyncio.Future[str | None] = asyncio.get_event_loop().create_future()
+
+        def finished(result: int) -> None:
+            if not answer.done():
+                answer.set_result(dialog.textValue() if result == QDialog.DialogCode.Accepted else None)
+
+        dialog.finished.connect(finished)
+        self._input_dialog = dialog  # for the tests
+        dialog.open()
+        try:
+            return await answer
+        finally:
+            dialog.deleteLater()
+
+    async def ask_mark_by_names(self) -> None:
+        text = await self.ask_text(
+            "Mark by name",
+            "MIB names (CNAA0970) or mnemonics (NC01_PRT1), one per line or separated by spaces or commas:",
+            multiline=True,
+        )
+        if text is not None:
+            self.mark_by_names(text)
+
+    def mark_by_names(self, text: str) -> Summary:
+        """Mark the parameters named in `text` (see `ParameterCatalog.resolve_names()`); the summary says what
+        wasn't found and which mnemonics gave several parameters."""
+
+        resolved = self.catalog.resolve_names(text)
+        added = self.set_marks(resolved.names, True)
+        parts = [f"Marked {added:,} parameter(s) ({len(resolved.names):,} found, {len(self.catalog.marked):,} "
+                 "marked in all)."]
+        if resolved.unknown:
+            parts.append("Not found: " + ", ".join(resolved.unknown) + ".")
+        if resolved.ambiguous:
+            parts.append("Several parameters for: " + "; ".join(
+                f"{word} ({', '.join(names)})" for word, names in resolved.ambiguous.items()) + ".")
+        summary = Summary(" ".join(parts), "warning" if resolved.unknown or not resolved.names else "information")
+        self._message(summary.message, summary.severity)
+        return summary
+
+    async def add_marked_to_group(self, name: str | None = None) -> None:
+        """Add the marked parameters to group `name` (asked when `None`), creating it when it is new."""
+
+        marked = list(self.catalog.marked)
+        if not marked:
+            self._message("No parameters are marked: mark them first (checkbox, Space, or Groups → Mark by name).")
+            return
+        if name is None:
+            mine = list(self.user_groups.groups)
+            current = self.catalog.group if self.catalog.is_user_group(self.catalog.group) else ""
+            items = [current] + [group for group in mine if group != current] if current else [""] + mine
+            name = await self.ask_text(
+                "Add to group", f"Add the {len(marked):,} marked parameter(s) to the group (pick one, or type a new "
+                "name):", items=items)
+            if name is None:
+                return
+        try:
+            group, added = self.user_groups.add(name, marked, reserved=self.catalog.plugin_groups)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self._user_groups_changed()
+        size = len(self.user_groups.groups[group])
+        self._message(f"Added {added:,} parameter(s) to your group '{group}' ({size:,} in it). The marks stay.")
+
+    def remove_selected_from_group(self) -> None:
+        group, names = self.catalog.group, self.selected_names()
+        if not self.catalog.is_user_group(group) or not names:
+            return
+        try:
+            removed = self.user_groups.remove(group, names)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self._user_groups_changed()
+        self._message(f"Removed {removed:,} parameter(s) from your group '{group}'.")
+
+    async def rename_group(self) -> None:
+        group = self.catalog.group
+        if not self.catalog.is_user_group(group):
+            return
+        new_name = await self.ask_text("Rename group", f"New name for your group '{group}':", text=group)
+        if new_name is None or new_name.strip() == group:
+            return
+        try:
+            new_name = self.user_groups.rename(group, new_name, reserved=self.catalog.plugin_groups)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self.catalog.group = new_name
+        self._user_groups_changed()
+        self._message(f"Renamed your group '{group}' to '{new_name}'.")
+
+    async def delete_group(self) -> None:
+        group = self.catalog.group
+        if not self.catalog.is_user_group(group):
+            return
+        size = len(self.user_groups.groups.get(group, []))
+        if not await self.ask("Delete group?", f"Delete your group '{group}' ({size:,} parameters)? The parameters "
+                              "stay, only the group goes."):
+            return
+        try:
+            self.user_groups.delete(group)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self._user_groups_changed()
+        self._message(f"Deleted your group '{group}'.")
+
+    def _user_groups_changed(self) -> None:
+        """Show the user's groups as `user_groups` has them now (a deleted selected group: back to all)."""
+
+        self.catalog.set_user_groups(self.user_groups.groups)
+        self.catalog.apply_group_filter()
+        self._update_group_select()
+        self._run("search", self._search(), exclusive=True)
 
     async def plot_parameters(self, names: list[str]) -> Summary | None:
         """Fetch the parameters of `names` not plotted yet, at the same time, and add them to the plot."""

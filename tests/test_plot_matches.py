@@ -600,3 +600,91 @@ def test_the_marked_list_below_the_parameter_list_shows_every_mark(plot_app, mon
             assert not option_list.region.height and not marked_list.region.height
 
     asyncio.run(main())
+
+
+def test_your_own_groups_in_the_tui(plot_app):
+    """Mark by name, add the marks to a new group with g in the Marked list, Delete removes from it, rename and
+    delete from the palette's commands."""
+
+    import json
+
+    from textual.widgets import Select, TextArea
+
+    from must_tui.dialogs import ErrorDialog, TextDialog
+    from must_tui.user_groups import user_groups_path
+
+    app, *_rest, notifications = plot_app
+
+    async def main():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _main_screen(app, pilot)
+            select = app.screen.query_one("#parameter-group", Select)
+            assert not select.display  # no groups yet
+
+            # Mark by name (the dialog's text area): MIB names, any case; an unknown one is reported.
+            app.mark_by_names_dialog()
+            await _until(pilot, lambda: isinstance(app.screen, TextDialog))
+            app.screen.query_one(TextArea).text = "fc2_3_t_ccd_val FC2_1_T_HK_P_VAL nope"
+            await pilot.click("#btn-dialog-ok")
+            await pilot.pause()
+            assert list(app.marked) == ["FC2_3_T_CCD_VAL", "FC2_1_T_HK_P_VAL"]
+            assert "✓ FC2_3_T_CCD_VAL" in _prompts(app)
+            assert "Not found: nope." in notifications[-1][0] and notifications[-1][1] == "warning"
+
+            # g in the Marked list: a new group.
+            app.screen.query_one("#marked-list").focus()
+            await pilot.press("g")
+            await _until(pilot, lambda: isinstance(app.screen, TextDialog))
+            for key in "Hot ones":
+                await pilot.press("space" if key == " " else key)
+            await pilot.press("enter")
+            await _until(pilot, lambda: not isinstance(app.screen, TextDialog))
+            await pilot.pause()
+            assert json.loads(user_groups_path(None).read_text())["groups"] == [
+                {"name": "Hot ones", "parameters": ["FC2_3_T_CCD_VAL", "FC2_1_T_HK_P_VAL"]}
+            ]
+            assert select.display
+
+            # Select it: Delete in the list removes the highlighted parameter from it.
+            select.value = "Hot ones"
+            await pilot.pause()
+            await _search(app, pilot, "")
+            assert _prompts(app) == ["✓ FC2_1_T_HK_P_VAL", "✓ FC2_3_T_CCD_VAL"]
+            _, option_list = app._get_main_controls()
+            option_list.focus()
+            option_list.highlighted = 0
+            await pilot.press("delete")
+            await pilot.pause()
+            assert _prompts(app) == ["✓ FC2_3_T_CCD_VAL"]
+            assert app.user_groups.groups == {"Hot ones": ["FC2_3_T_CCD_VAL"]}
+
+            # Adding again: pick the existing group from the dialog's list.
+            app.catalog.set_mark("FC2_2_T_CCD_VAL", True)
+            app.add_marked_to_group()
+            await _until(pilot, lambda: isinstance(app.screen, TextDialog))
+            choices = app.screen.query_one("#opt-text-choices")
+            choices.focus()
+            choices.highlighted = 0
+            await pilot.press("enter")
+            await _until(pilot, lambda: not isinstance(app.screen, TextDialog))
+            await pilot.pause()
+            assert app.user_groups.groups["Hot ones"] == ["FC2_3_T_CCD_VAL", "FC2_1_T_HK_P_VAL", "FC2_2_T_CCD_VAL"]
+
+            # The palette offers rename and delete for the selected group.
+            titles = [command.title for command in app.get_system_commands(app.screen)]
+            assert "Rename group 'Hot ones'" in titles and "Delete group 'Hot ones'" in titles
+            app.rename_group()
+            await _until(pilot, lambda: isinstance(app.screen, TextDialog))
+            app.screen.query_one("#inp-text").value = "Warm ones"
+            await pilot.press("enter")
+            await _until(pilot, lambda: app.catalog.group == "Warm ones")
+            assert list(app.user_groups.groups) == ["Warm ones"]
+
+            app.delete_group()
+            await _until(pilot, lambda: isinstance(app.screen, ErrorDialog))
+            await pilot.click("#btn-dialog-ok")
+            await _until(pilot, lambda: app.user_groups.groups == {})
+            await pilot.pause()
+            assert app.catalog.group is None and not select.display
+
+    asyncio.run(main())

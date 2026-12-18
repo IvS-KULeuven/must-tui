@@ -13,7 +13,7 @@ All times are UTC.
 - An invalid regular expression (often a half-typed one) is shown in red below the list; the list keeps the previous
   matches.
 - With a plugin that defines **parameter groups**, the selector next to the plugin button limits the list (and the
-  search) to one group.
+  search) to one group. Your own groups (★) come first; see below.
 
 ## Parameter info
 
@@ -52,6 +52,15 @@ or group, in the order they were marked; it appears with the first mark. In it, 
 one to see its info, `Enter` or double-click plots the selected ones, its checkbox or `Space` unmarks (right-click
 for more). Its header has **Plot marked** (`Ctrl+M`, plots them all), **Clear** (unmarks all; asks first for more
 than 5) and ▾ to fold the list to that line. Drag the line between the two lists to make it taller.
+
+## Your own groups
+
+Make groups of your own from the marked parameters: **Add to group…** in the Marked list's header (or *Groups →
+Add marked to group…*) adds them to one of your groups, or to a new one. To make a group from a list of names,
+*Groups → Mark by name…* marks the MIB names (`CNAA0970`) or mnemonics (`NC01_PRT1`) you paste; check them in the
+Marked list, then add them. Your groups are first in the group selector, with a ★. With one of yours selected, the
+*Groups* button can rename or delete it, and the list's right-click menu removes the selected parameters from it.
+They are kept per mission, also for must-tui (it shows the same groups).
 
 ## Time range
 

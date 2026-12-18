@@ -58,7 +58,8 @@ class CommandContext:
 
     @property
     def groups(self) -> dict[str, frozenset[str]]:
-        """The plugin's parameter groups (name → MIB names), in their order; empty without groups."""
+        """The parameter groups (name → MIB names): the user's own first, then the plugin's, in their order; empty
+        without groups."""
         return dict(self._app.catalog.groups)
 
     @property

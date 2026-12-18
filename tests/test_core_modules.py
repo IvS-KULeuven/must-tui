@@ -11,6 +11,7 @@ UI_FREE_MODULES = [
     "catalog",
     "config_init",
     "csv_export",
+    "user_groups",
     "datetimes",
     "fetching",
     "generic_plugin",

@@ -12,6 +12,7 @@ from textual.widgets import Input
 from textual.widgets import Label
 from textual.widgets import Markdown
 from textual.widgets import OptionList
+from textual.widgets import TextArea
 from textual.widgets.option_list import Option, OptionDoesNotExist
 from rich.text import Text
 
@@ -389,6 +390,58 @@ class SaveDataDialog(ModalScreen[Optional[tuple]]):
             self.query_one("#lbl-save-error", Label).update("Enter a file name.")
             return
         self.dismiss((path, self.query_one("#chk-save-full-range", Checkbox).value))
+
+    @on(Button.Pressed, "#btn-dialog-cancel")
+    def on_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class TextDialog(ModalScreen[Optional[str]]):
+    """Ask for a text: a name (one line; `choices` lists existing ones to pick from, Enter on one takes it), or
+    with `multiline` a list (e.g. parameter names). Result: the text, or `None` (cancelled)."""
+
+    BINDINGS = [Binding("escape", "dismiss(None)", "", show=False)]
+
+    def __init__(self, title: str, label: str, text: str = "", choices: Sequence[str] = (), multiline: bool = False,
+                 ok_label: str = "OK") -> None:
+        super().__init__()
+        self._title, self._label, self._text = title, label, text
+        self._choices, self._multiline, self._ok_label = list(choices), multiline, ok_label
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Label(self._title, id="lbl-text-title")
+            yield Label(self._label, id="lbl-text-label")
+            if self._multiline:
+                yield TextArea(self._text, id="txt-text", soft_wrap=True)
+            else:
+                yield Input(self._text, id="inp-text")
+                if self._choices:
+                    yield OptionList(*self._choices, id="opt-text-choices")
+            yield Label("", id="lbl-text-error")
+            with Horizontal():
+                yield Button(self._ok_label, variant="primary", id="btn-dialog-ok")
+                yield Button("Cancel", id="btn-dialog-cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#txt-text" if self._multiline else "#inp-text").focus()
+
+    @on(OptionList.OptionSelected, "#opt-text-choices")
+    def on_choice(self, event: OptionList.OptionSelected) -> None:
+        event.stop()  # the app handles OptionSelected of its parameter lists
+        self.dismiss(str(event.option.prompt))
+
+    @on(Input.Submitted, "#inp-text")
+    @on(Button.Pressed, "#btn-dialog-ok")
+    def on_ok(self) -> None:
+        if self._multiline:
+            text = self.query_one("#txt-text", TextArea).text
+        else:
+            text = self.query_one("#inp-text", Input).value
+        if not text.strip():
+            self.query_one("#lbl-text-error", Label).update("Enter some text, or Cancel.")
+            return
+        self.dismiss(text)
 
     @on(Button.Pressed, "#btn-dialog-cancel")
     def on_cancel(self) -> None:

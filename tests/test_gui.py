@@ -1345,3 +1345,89 @@ def test_f9_and_the_status_bars_mib_show_the_mib_info(monkeypatch, qt_app):
         again.close()
 
     _run(qt_app, test)
+
+
+def test_your_own_groups_from_marks_and_names(monkeypatch, qt_app):
+    """User: create a group not only from matched parameters, but from a list of names (MIB name or mnemonic)."""
+
+    import json
+
+    from must_tui.user_groups import user_groups_path
+
+    _fake_must(monkeypatch)
+    answers = []
+
+    async def fake_ask(_title, _question):
+        return answers.pop(0)
+
+    def groups_in_selector(window):
+        return [window.group_select.itemText(i) for i in range(window.group_select.count())
+                if window.group_select.itemText(i)]
+
+    async def test(window):
+        monkeypatch.setattr(window, "ask", fake_ask)
+        assert not window.group_select.isVisible() and window.groups_button.isEnabled()
+
+        # Mark by name: a MIB name and a mnemonic (the MIB's description), any case; unknown ones are reported.
+        summary = window.mark_by_names("volt_c, icu_term_1\nNOPE")
+        assert list(window.catalog.marked) == ["VOLT_C", "TEMP_A"]
+        assert summary.severity == "warning" and "Not found: NOPE." in summary.message
+
+        # Add marked to group, through the real dialog: a new group, first in the selector with ★.
+        task = asyncio.ensure_future(window.add_marked_to_group())
+        await asyncio.sleep(0.05)
+        dialog = window._input_dialog
+        assert dialog.isVisible() and "2 marked" in dialog.labelText()
+        dialog.setTextValue("My temps")
+        dialog.accept()
+        await task
+        assert json.loads(user_groups_path(None).read_text())["groups"] == [
+            {"name": "My temps", "parameters": ["VOLT_C", "TEMP_A"]}
+        ]
+        assert groups_in_selector(window) == ["All parameters (3)", "★ My temps (2)"]
+
+        # Select it: the list shows its parameters; remove one; rename; the selection follows.
+        window.select_group("My temps")
+        await window._tasks["search"]
+        assert window.list_model.labels == ["TEMP_A [Temp A]", "VOLT_C [no description]"]
+        window.list_view.setCurrentIndex(window.list_model.index(1))
+        window.remove_selected_from_group()
+        await window._tasks["search"]
+        assert window.list_model.labels == ["TEMP_A [Temp A]"]
+        assert window.user_groups.groups == {"My temps": ["TEMP_A"]}
+
+        monkeypatch.setattr(window, "ask_text", lambda *_a, **_k: asyncio.sleep(0, result="Board temps"))
+        await window.rename_group()
+        assert window.catalog.group == "Board temps" and "★ Board temps (1)" in groups_in_selector(window)
+
+        # A plugin group's name is refused.
+        window.catalog.set_groups({"Plugin group": frozenset({"TEMP_B"})})
+        await window.add_marked_to_group("Plugin group")
+        assert "Plugin group" not in window.user_groups.groups
+        window._update_group_select()
+        assert groups_in_selector(window)[-1] == "Plugin group (1)"  # after yours (and a separator)
+
+        # Delete asks first; then back to all parameters.
+        answers.append(False)
+        await window.delete_group()
+        assert "Board temps" in window.user_groups.groups
+        answers.append(True)
+        await window.delete_group()
+        assert window.user_groups.groups == {} and window.catalog.group is None
+
+    _run(qt_app, test)
+
+
+def test_a_new_window_shows_the_groups_of_the_file(monkeypatch, qt_app):
+    from must_tui.user_groups import UserGroups, user_groups_path
+
+    _fake_must(monkeypatch)
+    UserGroups(user_groups_path(None)).add("Saved", ["TEMP_B", "NOT_IN_THE_CATALOG"])
+
+    async def test(window):
+        assert window.catalog.is_user_group("Saved")
+        assert [window.group_select.itemText(i) for i in range(window.group_select.count())] == [
+            "All parameters (3)", "★ Saved (1)"
+        ]
+
+    _run(qt_app, test)

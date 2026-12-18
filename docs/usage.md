@@ -101,6 +101,33 @@ list has focus (the footer shows them then): **a** marks every parameter in the 
 **C** (Shift+C) removes all marks, also those of parameters not in the list shown ("Clear marks" in the command
 palette does the same).
 
+### Your own parameter groups
+
+Next to a plugin's groups, you can keep groups of your own, in must-tui and must-gui alike:
+
+- **From the marks**: mark the parameters (from as many searches as you like), then **g** in the Marked list (or
+  "Add marked parameters to a group" in the command palette; in the GUI *Add to group…*). Type a new name, or pick
+  one of your groups to add them to. The marks stay.
+- **From a list of names**: "Mark parameters by name" in the command palette (GUI: *Groups → Mark by name…*) takes
+  MIB names (`CNAA0970`) or mnemonics (`NC01_PRT1`, the MIB's description), one per line or separated by spaces or
+  commas, case-insensitive. They are marked: check them in the Marked list, then add them to a group as above. Names
+  that aren't found are reported, as are mnemonics that more than one parameter has (all of those are marked).
+- Your groups are first in the group selector, with a ★. With one of them selected, **Delete** in the parameter
+  list removes the highlighted parameter from it (GUI: the list's right-click menu), and the command palette has
+  "Rename group" and "Delete group" (GUI: the *Groups* button). A group can't have the name of one of the plugin's.
+
+Your groups are kept per mission in `$XDG_DATA_HOME/must-tui/<mission>/groups.json` (default
+`~/.local/share/must-tui/...`), by MIB name. A parameter that isn't in the catalog (another MIB, or a derived
+parameter of another plugin) stays in the file; the selector counts the ones there are. The file is plain JSON, so
+it can be edited or copied by hand:
+
+```json
+{"version": 1, "groups": [{"name": "Hot ones", "parameters": ["CFBA4579", "CFBA4279"]}]}
+```
+
+must-tui and must-gui read it at startup; each change re-reads it first, so both can run at the same time. A file
+that can't be read is reported and not overwritten: fix or remove it.
+
 ### Parameter Info
 
 The upper-centre panel shows technical details read from the **PCF file of the MIB** for the

@@ -30,6 +30,12 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
   current search or group, in the order they were marked; it appears with the first mark. In it,
   `Enter` picks the highlighted parameter as in the parameter list, `Space` unmarks it, and `C`
   removes all marks.
+- **Your own groups**: `g` in the Marked list adds the marked parameters to one of your groups, or
+  to a new one. They are first in the group selector, with a ★. With one of yours selected, `Delete`
+  in the parameter list removes the highlighted parameter from it. "Mark parameters by name" in the
+  command palette (`Ctrl+P`) marks the MIB names or mnemonics you paste, e.g. a list to make a
+  group of; the palette also has "Add marked parameters to a group", and rename or delete for the
+  selected group. Your groups are kept per mission (see the user guide).
 - A parameter with many samples (e.g. over a long time range) takes a while to load; the line
   above the plot shows how many samples have arrived. `Escape` stops loading: what has arrived is
   plotted, with a warning that the data is incomplete. When the plotted parameters are fetched

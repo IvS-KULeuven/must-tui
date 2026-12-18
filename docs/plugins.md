@@ -97,6 +97,9 @@ parameter list, and the search, to that group; "All parameters" shows everything
 `<n> of <total> parameters in <group>`. When the groups are recomputed (after `F5`/`Ctrl+R`, or a background
 MIB refresh) and the selected group no longer exists, the list goes back to all parameters.
 
+The user's own groups (see the user guide) are listed before the plugin's. A user group with the same name as one of
+the plugin's wins; the user can't create one with a plugin group's name.
+
 ```python
 import collections
 
@@ -149,7 +152,7 @@ The `CommandContext` (`must_tui.plugin_context`) is the command's view of the ap
 |---|---|
 | `profile`, `plugin_name` | The mission profile and the plugin's name. |
 | `catalog`, `mib` | The parameters MUST knows (MIB name → MUST metadata) and the loaded PCF (MIB name → fields). Read only. |
-| `groups`, `group` | The plugin's parameter groups (name → MIB names) and the selected group (`None`: all). |
+| `groups`, `group` | The parameter groups (name → MIB names): the user's own first, then the plugin's; and the selected group (`None`: all). |
 | `selected_parameter` | The MIB name of the parameter last picked, or `None`. |
 | `plotted_parameters` | The MIB names of the plotted parameters. |
 | `time_range` | The plot's time range (`start`, `end`: naive `datetime`s in UTC). |

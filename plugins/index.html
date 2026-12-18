@@ -372,6 +372,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../caveats/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working with the data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../developer/" class="md-nav__link">
         
   
@@ -852,6 +879,8 @@ A hook that raises an exception is logged and not called again in that session.<
 parameter list, and the search, to that group; "All parameters" shows everything again, and the status bar shows
 <code>&lt;n&gt; of &lt;total&gt; parameters in &lt;group&gt;</code>. When the groups are recomputed (after <code>F5</code>/<code>Ctrl+R</code>, or a background
 MIB refresh) and the selected group no longer exists, the list goes back to all parameters.</p>
+<p>The user's own groups (see the user guide) are listed before the plugin's. A user group with the same name as one of
+the plugin's wins; the user can't create one with a plugin group's name.</p>
 <pre><code class="language-python">import collections
 
 class PlatoPlugin:
@@ -932,7 +961,7 @@ closes at once but the process only ends when the command returns.</p>
 </tr>
 <tr>
 <td><code>groups</code>, <code>group</code></td>
-<td>The plugin's parameter groups (name → MIB names) and the selected group (<code>None</code>: all).</td>
+<td>The parameter groups (name → MIB names): the user's own first, then the plugin's; and the selected group (<code>None</code>: all).</td>
 </tr>
 <tr>
 <td><code>selected_parameter</code></td>
@@ -973,8 +1002,9 @@ closes at once but the process only ends when the command returns.</p>
 <code>show_markdown()</code>: call that last). Use only what is listed here, not the app behind it.</p>
 <p>The same commands work in the GUI (<code>must-gui</code>), in the menu of its plugin button, top left (with the help as tooltip). There:</p>
 <ul>
-<li>a key is refused when it is the GUI's own (<code>F1</code>, <code>Ctrl+Q</code>, <code>Ctrl+F</code>, <code>Ctrl+M</code>) or a text field's editing key (<code>Ctrl+A</code>, <code>Ctrl+C</code>,
-  <code>Ctrl+V</code>, <code>Ctrl+X</code>, <code>Ctrl+Y</code>, <code>Ctrl+Z</code>); a key the TUI refuses but the GUI doesn't (e.g. <code>Ctrl+T</code>) works there;</li>
+<li>a key is refused when it is the GUI's own (<code>F1</code>, <code>F9</code>, <code>Ctrl+Q</code>, <code>Ctrl+F</code>, <code>Ctrl+M</code>, <code>Ctrl+S</code>) or a text field's
+  editing key (<code>Ctrl+A</code>, <code>Ctrl+C</code>, <code>Ctrl+V</code>, <code>Ctrl+X</code>, <code>Ctrl+Y</code>, <code>Ctrl+Z</code>); a key the TUI refuses but the GUI
+  doesn't (e.g. <code>Ctrl+T</code>) works there;</li>
 <li><code>selected_parameter</code> is the parameter in the info panel (the list's current one), not only one picked with Enter;</li>
 <li><code>show_markdown()</code> opens a window of its own, so the other methods don't raise <code>RuntimeError</code> meanwhile;</li>
 <li><code>select_parameter()</code> raises <code>ValueError</code> for a name that isn't a parameter.</li>

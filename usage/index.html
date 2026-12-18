@@ -423,6 +423,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#your-own-parameter-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your own parameter groups
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#parameter-info" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -460,6 +471,17 @@
     <span class="md-ellipsis">
       
         Plot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#saving-the-plotted-data-as-csv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Saving the plotted data as CSV
       
     </span>
   </a>
@@ -594,6 +616,33 @@
     
   
     Using the GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../caveats/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working with the data
   
 
     
@@ -786,6 +835,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#your-own-parameter-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your own parameter groups
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#parameter-info" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -823,6 +883,17 @@
     <span class="md-ellipsis">
       
         Plot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#saving-the-plotted-data-as-csv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Saving the plotted data as CSV
       
     </span>
   </a>
@@ -1024,12 +1095,37 @@ line above the plot shows the progress, <strong>Escape</strong> stops, and one n
 than 20 new parameters it asks first, and more than 200 are refused (refine the search). It doesn't work in jump
 mode, where the list isn't filtered. Picking a single parameter meanwhile doesn't cancel it.</p>
 <p>When the parameters you want aren't one search, mark them: with the parameter list focused, <strong>Space</strong> marks the
-highlighted parameter (shown with a ✓, and the list's border counts the marked ones) and moves on to the next;
-Space again unmarks it. Marks stay while you change the search or the group. <strong>Ctrl+Y</strong> ("Plot marked
-parameters", also in the command palette) plots the marked parameters in the order you marked them, the same way
-as Ctrl+T. The marks stay after plotting. More keys while the parameter list has focus (the footer shows them
-then): <strong>a</strong> marks every parameter in the list shown, <strong>c</strong> unmarks those, and <strong>C</strong> (Shift+C) removes all marks,
-also those of parameters not in the list shown ("Clear marks" in the command palette does the same).</p>
+highlighted parameter (shown with a ✓) and moves on to the next; Space again unmarks it. The <strong>Marked</strong> list below
+the parameter list shows every marked parameter, also those outside the current search or group, in the order you
+marked them (up to 6 lines, then it scrolls); it appears with the first mark. In it, Enter picks the highlighted
+parameter as in the parameter list, Space unmarks it, and <strong>C</strong> removes all marks. Marks stay while you change the
+search or the group. <strong>Ctrl+Y</strong> ("Plot marked parameters", also in the command palette) plots the marked parameters
+in the order you marked them, the same way as Ctrl+T. The marks stay after plotting. More keys while the parameter
+list has focus (the footer shows them then): <strong>a</strong> marks every parameter in the list shown, <strong>c</strong> unmarks those, and
+<strong>C</strong> (Shift+C) removes all marks, also those of parameters not in the list shown ("Clear marks" in the command
+palette does the same).</p>
+<h3 id="your-own-parameter-groups">Your own parameter groups<a class="headerlink" href="#your-own-parameter-groups" title="Permanent link">&para;</a></h3>
+<p>Next to a plugin's groups, you can keep groups of your own, in must-tui and must-gui alike:</p>
+<ul>
+<li><strong>From the marks</strong>: mark the parameters (from as many searches as you like), then <strong>g</strong> in the Marked list (or
+  "Add marked parameters to a group" in the command palette; in the GUI <em>Add to group…</em>). Type a new name, or pick
+  one of your groups to add them to. The marks stay.</li>
+<li><strong>From a list of names</strong>: "Mark parameters by name" in the command palette (GUI: <em>Groups → Mark by name…</em>) takes
+  MIB names (<code>CNAA0970</code>) or mnemonics (<code>NC01_PRT1</code>, the MIB's description), one per line or separated by spaces or
+  commas, case-insensitive. They are marked: check them in the Marked list, then add them to a group as above. Names
+  that aren't found are reported, as are mnemonics that more than one parameter has (all of those are marked).</li>
+<li>Your groups are first in the group selector, with a ★. With one of them selected, <strong>Delete</strong> in the parameter
+  list removes the highlighted parameter from it (GUI: the list's right-click menu), and the command palette has
+  "Rename group" and "Delete group" (GUI: the <em>Groups</em> button). A group can't have the name of one of the plugin's.</li>
+</ul>
+<p>Your groups are kept per mission in <code>$XDG_DATA_HOME/must-tui/&lt;mission&gt;/groups.json</code> (default
+<code>~/.local/share/must-tui/...</code>), by MIB name. A parameter that isn't in the catalog (another MIB, or a derived
+parameter of another plugin) stays in the file; the selector counts the ones there are. The file is plain JSON, so
+it can be edited or copied by hand:</p>
+<pre><code class="language-json">{&quot;version&quot;: 1, &quot;groups&quot;: [{&quot;name&quot;: &quot;Hot ones&quot;, &quot;parameters&quot;: [&quot;CFBA4579&quot;, &quot;CFBA4279&quot;]}]}
+</code></pre>
+<p>must-tui and must-gui read it at startup; each change re-reads it first, so both can run at the same time. A file
+that can't be read is reported and not overwritten: fix or remove it.</p>
 <h3 id="parameter-info">Parameter Info<a class="headerlink" href="#parameter-info" title="Permanent link">&para;</a></h3>
 <p>The upper-centre panel shows technical details read from the <strong>PCF file of the MIB</strong> for the
 selected parameter.</p>
@@ -1312,6 +1408,25 @@ notification reports that only the first part of it was loaded.</p>
 <p>Use the <strong>Clear Plot</strong> button (or press <code>Ctrl+L</code>) to reset the plot.</p>
 <p>The plot marker style can be cycled through four options (Braille, Standard Definition, High
 Definition, Dot) with <code>F3</code>.</p>
+<h3 id="saving-the-plotted-data-as-csv">Saving the plotted data as CSV<a class="headerlink" href="#saving-the-plotted-data-as-csv" title="Permanent link">&para;</a></h3>
+<p><code>Ctrl+S</code> (or "Save plotted data as CSV" in the command palette, <code>Ctrl+P</code>) saves the plotted parameters'
+samples to a CSV file. The dialog proposes a file name made of the parameter names and the time range, in the
+current directory, or after a save in the folder of the last file saved (only while the app runs: each start
+begins in the current directory again); you can type another path (<code>~</code> works).</p>
+<p>The file has one row per sample: <code>time_utc,parameter,value</code>, the time in UTC. Its structure, and how to read
+it for analysis (pandas, polars, putting parameters on a common time base), are described in
+<a href="../caveats/#the-csv-files">Working with the data</a>.</p>
+<ul>
+<li>By default it saves all samples fetched for the plot, also those outside the time range shown, at full
+  resolution (the TUI plot draws at most 1,000 points per parameter, the file has them all). Nothing is
+  asked from MUST.</li>
+<li>Ticked, "Fetch the full data range from MUST instead" fetches each parameter's whole data range again
+  (from its first to its last sample, from MUST's metadata; a derived parameter: the span of its inputs'
+  ranges) and saves that, without changing the plot. That can be millions of samples and take minutes;
+  <code>Escape</code> stops it, and what arrived until then is saved, with a warning that it's incomplete. Not
+  available offline.</li>
+</ul>
+<p>It asks before overwriting an existing file.</p>
 <hr />
 <h2 id="pan-and-zoom-in-the-plot">Pan and Zoom in the Plot<a class="headerlink" href="#pan-and-zoom-in-the-plot" title="Permanent link">&para;</a></h2>
 <p>Click the plot (or <strong>Tab</strong> to it) to give it focus: its border lights up, like the parameter list's,
@@ -1406,6 +1521,10 @@ regardless of where focus is:</p>
 <tr>
 <td><code>Ctrl+Y</code></td>
 <td>Plot the marked parameters (Space marks/unmarks one in the parameter list)</td>
+</tr>
+<tr>
+<td><code>Ctrl+S</code></td>
+<td>Save the plotted data as CSV (see <a href="#saving-the-plotted-data-as-csv">Saving the plotted data as CSV</a>)</td>
 </tr>
 <tr>
 <td><code>Ctrl+J</code></td>

@@ -16,7 +16,7 @@
         <link rel="prev" href="../usage/">
       
       
-        <link rel="next" href="../developer/">
+        <link rel="next" href="../caveats/">
       
       
         
@@ -463,6 +463,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../caveats/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working with the data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../developer/" class="md-nav__link">
         
   
@@ -680,18 +707,27 @@ must-gui --mission plato --config path/to/config.json
   fuzzy matching: it ranks instead of filtering, so the list always shows the best 100 matches, best first (below
   the list: "best 100 of …"). A pattern like <code>T_CCD_VAL$</code> therefore needs <em>Regex</em> ticked. An invalid regular
   expression (often a half-typed one) is shown in red below the list, which keeps the previous matches.</li>
-<li><strong>Groups</strong>: with a plugin that defines parameter groups, the selector above the search field limits the list to one.</li>
+<li><strong>Groups</strong>: with a plugin that defines parameter groups, the selector above the search field limits the list to one.
+  Your own groups (★, first in the selector) are made with the <em>Groups</em> button next to it: <em>Mark by name…</em> (paste
+  MIB names or mnemonics), <em>Add marked to group…</em> (also in the Marked list's header), and, with one of yours
+  selected, rename, delete, and <em>Remove selected</em> in the list's right-click menu. See
+  <a href="../usage/#your-own-parameter-groups">Your own parameter groups</a>.</li>
 <li><strong>Info</strong>: below the list, the selected parameter's MIB fields at once, and its metadata from MUST (data type,
   first and last sample, …) once the selection stays on it for a moment: moving through the list with the arrow
   keys doesn't send a request per row. With the parameter plotted, also how many samples are plotted.</li>
+<li><strong>MIB info</strong>: <code>F9</code>, or a click on the MIB in the status bar: the MIB's sources, files and versions, and which
+  source overrides which (as <code>F9</code> in the TUI). Fetching remote sources again is not in the GUI yet.</li>
 <li><strong>Plot</strong>: Enter or double-click plots the selected parameters (Ctrl/Shift-click selects several; also
   <em>Plot selected</em>). Parameters already plotted are not fetched again; more than 20 at once asks first, more than
   200 is refused. A summary of what was plotted shows in the status bar (red when something is missing).</li>
 <li><strong>Marks</strong>: to plot parameters found with different searches together, mark them: the checkbox in front of a
   parameter, <code>Space</code> (marks the selected ones, or unmarks them when all are marked), or the list's right-click
   menu (mark or unmark the selected or all shown, clear all marks). Marks stay when the search or the group
-  changes; below the list, how many are marked (hover for which). <em>Plot marked</em> (<code>Ctrl+M</code>) plots them; the marks
-  stay. As in the TUI, the marks last until <code>must-gui</code> stops.</li>
+  changes; as in the TUI, they last until <code>must-gui</code> stops. The <strong>Marked</strong> list below the parameter list shows
+  them all, also those outside the current search or group, in marking order (up to 6 rows, then it scrolls; drag
+  the line above it for more, or fold it with ▾). Select one there to see its info; <code>Enter</code> or double-click plots
+  the selected ones; its checkbox or <code>Space</code> unmarks. Its header has <em>Plot marked</em> (<code>Ctrl+M</code>) and <em>Clear</em> (asks
+  first for more than 5 marks).</li>
 <li><strong>Time range</strong>: type the start and end (UTC) and press Enter or <em>Apply</em>. The fields accept what the TUI's do:
   <code>2025-10-01 12:00</code>, <code>now-6h</code>, <code>yesterday</code>, <code>end-2d</code>, … <em>Ranges</em> offers the presets, the selected parameter's
   data (all of it, or the last hour, 6 hours, … up to its last sample, from MUST's metadata) and the recent ranges.</li>
@@ -710,6 +746,11 @@ must-gui --mission plato --config path/to/config.json
   <code>F10</code> does in the TUI; to use one by default, set <code>"plugin"</code> in the mission's configuration (see
   <a href="../plugins/">Mission plugins</a>). The active plugin's commands are in the button's menu too, on their keys (see
   <a href="../plugins/#commands">Commands</a>).</li>
+<li><strong>Save CSV…</strong> (<code>Ctrl+S</code>): saves the plotted parameters' samples to a CSV file, as in the TUI (see
+  <a href="../caveats/#the-csv-files">Working with the data</a> for the file and how to read it): by default all
+  samples fetched for the plot; ticked, each parameter's full data range, fetched from MUST again for the file
+  (with a warning: it can take long; <code>Esc</code> stops it). <em>Browse…</em> picks the file; it asks before overwriting. It
+  proposes the folder of the last file saved while <code>must-gui</code> runs, at first the current folder.</li>
 <li><strong>Help</strong>: <code>F1</code> or the <em>Help</em> button: what this page says, the keys, and the active plugin's commands.</li>
 <li><code>Ctrl+Q</code> quits.</li>
 </ul>

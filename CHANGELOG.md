@@ -7,20 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-18
+
+### Added
+
+- F9 shows where a plugin's MIB source type found the MIB ("Fetched from", e.g. the zip that the PLATO plugin's
+  `pcot-cal:` picked), also when the cached copy is used. A plugin's fetcher returns it as the optional `location`.
+
+### Changed
+
+- A MIB that a plugin's source type delivers may be a `.zip` or `.tar[.gz]` archive also when the source has no
+  such suffix (e.g. `pcot-cal:`): an archive is recognised by its content.
+- When a MIB source like `pcot_cal:` isn't found as a file, the warning names the known source types: it may be a
+  mistyped one (a source type can't contain `_`).
+- F9 labels the cached copy of a downloaded MIB "Cached copy" (was "File").
+
 ### Removed
 
 - The `pcot` extra (plato-pcot-scripts): that package depends on must-tui, not the other way round. Install it next
   to must-tui for the PLATO plugin, e.g. `uv run --with-editable ../must-tui must-gui` in a plato-pcot-scripts
   checkout.
-
-### MIB sources
-
-- A MIB that a plugin's source type delivers may be a `.zip` or `.tar[.gz]` archive also when the source has no
-  such suffix (e.g. the PLATO plugin's `pcot-cal:`): an archive is recognised by its content.
-- When a MIB source like `pcot_cal:` isn't found as a file, the warning names the known source types: it may be a
-  mistyped one (a source type can't contain `_`).
-- F9 shows where a plugin's source type found the MIB ("Fetched from", e.g. the zip that PLATO's `pcot-cal:` picked),
-  also when the cached copy is used; the cached copy itself is now labelled "Cached copy".
 
 ## [0.8.0] - 2026-12-18
 
@@ -322,7 +328,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LoadingScreen` displayed during application initialization.
 - Status update messages during the login and bootstrap process.
 
-[Unreleased]: https://github.com/IvS-KULeuven/must-tui/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/IvS-KULeuven/must-tui/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/IvS-KULeuven/must-tui/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/IvS-KULeuven/must-tui/compare/v0.5.0...v0.6.0

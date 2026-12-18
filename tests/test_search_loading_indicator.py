@@ -28,7 +28,7 @@ def _run_on_main_screen(monkeypatch, test, size=(100, 40)):
                 await pilot.pause(0.05)
             await pilot.pause()
 
-            option_list = app.screen.query_one(OptionList)
+            option_list = app.screen.query_one("#parameter-list", OptionList)
             search_input = app.screen.query_one("#input-search", Input)
 
             await test(app, pilot, search_input, option_list)

@@ -7,13 +7,16 @@ from textual.containers import Vertical
 from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button
+from textual.widgets import Checkbox
 from textual.widgets import Input
 from textual.widgets import Label
 from textual.widgets import Markdown
 from textual.widgets import OptionList
+from textual.widgets import TextArea
 from textual.widgets.option_list import Option, OptionDoesNotExist
 from rich.text import Text
 
+from must_tui.csv_export import FULL_RANGE_WARNING
 from must_tui.plugins import PluginInfo
 from must_tui.datetimes import TimeRange, format_datetime
 
@@ -337,4 +340,109 @@ class PluginDialog(ModalScreen[Optional[str]]):
 
     @on(Button.Pressed, "#btn-dialog-cancel")
     def on_cancel_pressed(self) -> None:
+        self.dismiss(None)
+
+
+class SaveDataDialog(ModalScreen[Optional[tuple]]):
+    """Save the plotted data as CSV: the samples fetched for the plot (default), or, ticked, each parameter's full
+    data range fetched from MUST again (with a warning). Result: `(path, full_range)`, or `None` (cancelled)."""
+
+    BINDINGS = [Binding("escape", "dismiss(None)", "", show=False)]
+
+    def __init__(self, default_path: str, samples: int, parameters: int, can_fetch: bool) -> None:
+        super().__init__()
+        self._default_path = default_path
+        self._what = (
+            f"Saves the {samples:,} samples of the {parameters} plotted parameter(s) fetched for the plot (also the "
+            "ones outside the time range shown): one row per sample, time (UTC), parameter, value."
+        )
+        self._can_fetch = can_fetch
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Label("Save plot data as CSV", id="lbl-save-title")
+            yield Input(self._default_path, id="inp-save-path")
+            yield Label(self._what, id="lbl-save-what")
+            yield Checkbox(
+                "Fetch the full data range from MUST instead"
+                + ("" if self._can_fetch else " (not connected to MUST)"),
+                id="chk-save-full-range",
+                disabled=not self._can_fetch,
+            )
+            yield Label(FULL_RANGE_WARNING, id="lbl-save-warning")
+            yield Label("", id="lbl-save-error")
+            with Horizontal():
+                yield Button("Save", variant="primary", id="btn-dialog-save")
+                yield Button("Cancel", id="btn-dialog-cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#lbl-save-warning", Label).display = False
+
+    @on(Checkbox.Changed, "#chk-save-full-range")
+    def on_full_range_changed(self, event: Checkbox.Changed) -> None:
+        self.query_one("#lbl-save-warning", Label).display = event.value
+
+    @on(Input.Submitted, "#inp-save-path")
+    @on(Button.Pressed, "#btn-dialog-save")
+    def on_save(self) -> None:
+        path = self.query_one("#inp-save-path", Input).value.strip()
+        if not path:
+            self.query_one("#lbl-save-error", Label).update("Enter a file name.")
+            return
+        self.dismiss((path, self.query_one("#chk-save-full-range", Checkbox).value))
+
+    @on(Button.Pressed, "#btn-dialog-cancel")
+    def on_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class TextDialog(ModalScreen[Optional[str]]):
+    """Ask for a text: a name (one line; `choices` lists existing ones to pick from, Enter on one takes it), or
+    with `multiline` a list (e.g. parameter names). Result: the text, or `None` (cancelled)."""
+
+    BINDINGS = [Binding("escape", "dismiss(None)", "", show=False)]
+
+    def __init__(self, title: str, label: str, text: str = "", choices: Sequence[str] = (), multiline: bool = False,
+                 ok_label: str = "OK") -> None:
+        super().__init__()
+        self._title, self._label, self._text = title, label, text
+        self._choices, self._multiline, self._ok_label = list(choices), multiline, ok_label
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Label(self._title, id="lbl-text-title")
+            yield Label(self._label, id="lbl-text-label")
+            if self._multiline:
+                yield TextArea(self._text, id="txt-text", soft_wrap=True)
+            else:
+                yield Input(self._text, id="inp-text")
+                if self._choices:
+                    yield OptionList(*self._choices, id="opt-text-choices")
+            yield Label("", id="lbl-text-error")
+            with Horizontal():
+                yield Button(self._ok_label, variant="primary", id="btn-dialog-ok")
+                yield Button("Cancel", id="btn-dialog-cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#txt-text" if self._multiline else "#inp-text").focus()
+
+    @on(OptionList.OptionSelected, "#opt-text-choices")
+    def on_choice(self, event: OptionList.OptionSelected) -> None:
+        event.stop()  # the app handles OptionSelected of its parameter lists
+        self.dismiss(str(event.option.prompt))
+
+    @on(Input.Submitted, "#inp-text")
+    @on(Button.Pressed, "#btn-dialog-ok")
+    def on_ok(self) -> None:
+        if self._multiline:
+            text = self.query_one("#txt-text", TextArea).text
+        else:
+            text = self.query_one("#inp-text", Input).value
+        if not text.strip():
+            self.query_one("#lbl-text-error", Label).update("Enter some text, or Cancel.")
+            return
+        self.dismiss(text)
+
+    @on(Button.Pressed, "#btn-dialog-cancel")
+    def on_cancel(self) -> None:
         self.dismiss(None)

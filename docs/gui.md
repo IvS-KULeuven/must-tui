@@ -38,17 +38,26 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
   the list: "best 100 of …"). A pattern like `T_CCD_VAL$` therefore needs *Regex* ticked. An invalid regular
   expression (often a half-typed one) is shown in red below the list, which keeps the previous matches.
 - **Groups**: with a plugin that defines parameter groups, the selector above the search field limits the list to one.
+  Your own groups (★, first in the selector) are made with the *Groups* button next to it: *Mark by name…* (paste
+  MIB names or mnemonics), *Add marked to group…* (also in the Marked list's header), and, with one of yours
+  selected, rename, delete, and *Remove selected* in the list's right-click menu. See
+  [Your own parameter groups](usage.md#your-own-parameter-groups).
 - **Info**: below the list, the selected parameter's MIB fields at once, and its metadata from MUST (data type,
   first and last sample, …) once the selection stays on it for a moment: moving through the list with the arrow
   keys doesn't send a request per row. With the parameter plotted, also how many samples are plotted.
+- **MIB info**: `F9`, or a click on the MIB in the status bar: the MIB's sources, files and versions, and which
+  source overrides which (as `F9` in the TUI). Fetching remote sources again is not in the GUI yet.
 - **Plot**: Enter or double-click plots the selected parameters (Ctrl/Shift-click selects several; also
   *Plot selected*). Parameters already plotted are not fetched again; more than 20 at once asks first, more than
   200 is refused. A summary of what was plotted shows in the status bar (red when something is missing).
 - **Marks**: to plot parameters found with different searches together, mark them: the checkbox in front of a
   parameter, `Space` (marks the selected ones, or unmarks them when all are marked), or the list's right-click
   menu (mark or unmark the selected or all shown, clear all marks). Marks stay when the search or the group
-  changes; below the list, how many are marked (hover for which). *Plot marked* (`Ctrl+M`) plots them; the marks
-  stay. As in the TUI, the marks last until `must-gui` stops.
+  changes; as in the TUI, they last until `must-gui` stops. The **Marked** list below the parameter list shows
+  them all, also those outside the current search or group, in marking order (up to 6 rows, then it scrolls; drag
+  the line above it for more, or fold it with ▾). Select one there to see its info; `Enter` or double-click plots
+  the selected ones; its checkbox or `Space` unmarks. Its header has *Plot marked* (`Ctrl+M`) and *Clear* (asks
+  first for more than 5 marks).
 - **Time range**: type the start and end (UTC) and press Enter or *Apply*. The fields accept what the TUI's do:
   `2025-10-01 12:00`, `now-6h`, `yesterday`, `end-2d`, … *Ranges* offers the presets, the selected parameter's
   data (all of it, or the last hour, 6 hours, … up to its last sample, from MUST's metadata) and the recent ranges.
@@ -67,6 +76,11 @@ The configuration is the one of `must-tui` (see the [User Guide](user.md)). `mus
   `F10` does in the TUI; to use one by default, set `"plugin"` in the mission's configuration (see
   [Mission plugins](plugins.md)). The active plugin's commands are in the button's menu too, on their keys (see
   [Commands](plugins.md#commands)).
+- **Save CSV…** (`Ctrl+S`): saves the plotted parameters' samples to a CSV file, as in the TUI (see
+  [Working with the data](caveats.md#the-csv-files) for the file and how to read it): by default all
+  samples fetched for the plot; ticked, each parameter's full data range, fetched from MUST again for the file
+  (with a warning: it can take long; `Esc` stops it). *Browse…* picks the file; it asks before overwriting. It
+  proposes the folder of the last file saved while `must-gui` runs, at first the current folder.
 - **Help**: `F1` or the *Help* button: what this page says, the keys, and the active plugin's commands.
 - `Ctrl+Q` quits.
 

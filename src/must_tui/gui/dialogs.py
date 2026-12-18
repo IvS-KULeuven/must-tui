@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -15,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from must_tui.csv_export import FULL_RANGE_WARNING
 from must_tui.plotting import y_limits_from_text
 
 AUTO = "auto"
@@ -79,3 +83,78 @@ class YRangeDialog(QDialog):
 
 def _number(value: float) -> str:
     return f"{value:.6g}"
+
+
+class SaveDataDialog(QDialog):
+    """Save the plotted data to a CSV file: the samples fetched for the plot (default), or, ticked, each
+    parameter's full data range fetched from MUST again (with a warning).
+
+    Opened with `open()`; `on_save(path, full_range)` gets the file name as typed (not checked here) when Save is
+    pressed, and isn't called on Cancel.
+    """
+
+    def __init__(self, default_path: str, samples: int, parameters: int, can_fetch: bool,
+                 on_save: Callable[[str, bool], None], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Save plot data as CSV")
+        self.on_save = on_save
+        self.path_edit = QLineEdit(default_path)
+        browse_button = QPushButton("Browse…")
+        browse_button.clicked.connect(self._browse)
+        self._file_dialog: QFileDialog | None = None
+        what = QLabel(
+            f"Saves the {samples:,} samples of the {parameters} plotted parameter(s) fetched for the plot (also the "
+            "ones outside the time range shown): one row per sample, time (UTC), parameter, value."
+        )
+        what.setWordWrap(True)
+        self.full_range_box = QCheckBox("Fetch the full data range of each parameter from MUST instead")
+        self.full_range_box.setEnabled(can_fetch)
+        if not can_fetch:
+            self.full_range_box.setToolTip("Not connected to MUST")
+        self.warning_label = QLabel(FULL_RANGE_WARNING)
+        self.warning_label.setWordWrap(True)
+        self.warning_label.setStyleSheet("QLabel { color: #c0392b; }")
+        self.warning_label.setVisible(False)
+        self.full_range_box.toggled.connect(self.warning_label.setVisible)
+        self.full_range_box.toggled.connect(lambda _checked: self.adjustSize())
+        self.error_label = QLabel("")
+        self.error_label.setStyleSheet("QLabel { color: #c0392b; }")
+
+        path_row = QHBoxLayout()
+        path_row.addWidget(QLabel("File:"))
+        path_row.addWidget(self.path_edit, 1)
+        path_row.addWidget(browse_button)
+        buttons = QDialogButtonBox()
+        self.save_button = buttons.addButton("Save", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        self.save_button.setDefault(True)
+        self.save_button.clicked.connect(self.save)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(path_row)
+        layout.addWidget(what)
+        layout.addWidget(self.full_range_box)
+        layout.addWidget(self.warning_label)
+        layout.addWidget(self.error_label)
+        layout.addWidget(buttons)
+        self.setMinimumWidth(560)
+
+    def save(self) -> None:
+        path = self.path_edit.text().strip()
+        if not path:
+            self.error_label.setText("Enter a file name.")
+            return
+        self.accept()
+        self.on_save(path, self.full_range_box.isChecked())
+
+    def _browse(self) -> None:
+        # open(), not getSaveFileName(): that one runs a nested event loop (see MainWindow.ask()).
+        dialog = QFileDialog(self, "Save plot data as CSV", self.path_edit.text(), "CSV files (*.csv);;All files (*)")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setDefaultSuffix("csv")
+        dialog.setOption(QFileDialog.Option.DontConfirmOverwrite)  # the window asks, also for a typed name
+        dialog.fileSelected.connect(self.path_edit.setText)
+        dialog.finished.connect(lambda _result: dialog.deleteLater())
+        self._file_dialog = dialog
+        dialog.open()

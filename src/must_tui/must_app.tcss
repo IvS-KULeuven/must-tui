@@ -32,10 +32,24 @@ LoadingScreen {
 }
 
 /* By id, not type: the group selector's dropdown (SelectOverlay) is an OptionList too. */
-#parameter-list {
-/*  border: solid green; */
+#list-column {
     width: 20%;
     height: 1fr;
+}
+
+#parameter-list {
+/*  border: solid green; */
+    height: 1fr;
+}
+
+/* The marked parameters, below the list (a first mark doesn't shift the list): up to 6 rows, then it scrolls. */
+#marked-list {
+    height: auto;
+    max-height: 8;
+    display: none;
+    /* Its title "Marked (N)" took the dim border color while the list wasn't focused: barely readable. */
+    border-title-color: $foreground;
+    border-title-style: bold;
 }
 
 #input-container {
@@ -87,7 +101,7 @@ LoadingScreen {
 MainScreen.-plot-maximized Header,
 MainScreen.-plot-maximized Footer,
 MainScreen.-plot-maximized #input-container,
-MainScreen.-plot-maximized #parameter-list,
+MainScreen.-plot-maximized #list-column,
 MainScreen.-plot-maximized #info-container,
 MainScreen.-plot-maximized #status-bar {
     display: none;
@@ -351,5 +365,86 @@ PluginDialog > Vertical {
         height: 3;
         margin-top: 1;
         align: center middle;
+    }
+}
+
+SaveDataDialog {
+    align: center middle;
+}
+
+SaveDataDialog > Vertical {
+    border: thick $primary 50%;
+    width: 80%;
+    min-width: 66;
+    max-height: 100%;
+    height: auto;
+    background: $boost;
+    padding: 0 1;
+
+    #lbl-save-title {
+        text-style: bold;
+    }
+
+    Label {
+        width: 1fr;
+    }
+
+    #lbl-save-warning, #lbl-save-error {
+        color: $error;
+    }
+
+    Horizontal {
+        height: auto;
+        margin-top: 1;
+        align: right middle;
+    }
+
+    Button {
+        margin-left: 1;
+    }
+}
+
+TextDialog {
+    align: center middle;
+}
+
+TextDialog > Vertical {
+    border: thick $primary 50%;
+    width: 80%;
+    min-width: 66;
+    max-height: 100%;
+    height: auto;
+    background: $boost;
+    padding: 0 1;
+
+    #lbl-text-title {
+        text-style: bold;
+    }
+
+    Label {
+        width: 1fr;
+    }
+
+    #lbl-text-error {
+        color: $error;
+    }
+
+    TextArea {
+        height: 10;
+    }
+
+    OptionList {
+        height: auto;
+        max-height: 8;
+    }
+
+    Horizontal {
+        height: auto;
+        margin-top: 1;
+        align: right middle;
+    }
+
+    Button {
+        margin-left: 1;
     }
 }

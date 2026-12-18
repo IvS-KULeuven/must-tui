@@ -102,3 +102,12 @@ def test_marks_keep_their_order_and_are_dropped_with_their_parameter():
     catalog.rebuild()
     assert list(catalog.marked) == ["CFBA1687"]
     assert catalog.clear_marks() == 1 and catalog.marked == {}
+
+
+def test_label_of_is_the_reverse_of_name_of():
+    catalog = _catalog(derived={"SUM": DerivedParameter("SUM", "a sum", ("CNAA0966",), lambda inputs: None)})
+    for label in catalog.all_labels:
+        assert catalog.label_of(catalog.name_of(label)) == label
+    assert catalog.label_of("CNAA0970") == "CNAA0970 [NC01_PRT1]"
+    assert catalog.label_of("SUM") == "SUM [derived: a sum]"
+    assert catalog.label_of("UNKNOWN") is None

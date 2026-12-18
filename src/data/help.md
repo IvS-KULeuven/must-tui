@@ -26,6 +26,16 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
   search or group changes. `Ctrl+Y` plots the marked parameters, in the order they were marked.
   In the list, `a` marks all parameters shown, `c` unmarks them, and `C` (Shift+C) removes all marks,
   also those not shown ("Clear marks" in the command palette, `Ctrl+P`, does the same).
+- The **Marked** list below the parameter list shows every marked parameter, also those outside the
+  current search or group, in the order they were marked; it appears with the first mark. In it,
+  `Enter` picks the highlighted parameter as in the parameter list, `Space` unmarks it, and `C`
+  removes all marks.
+- **Your own groups**: `g` in the Marked list adds the marked parameters to one of your groups, or
+  to a new one. They are first in the group selector, with a ★. With one of yours selected, `Delete`
+  in the parameter list removes the highlighted parameter from it. "Mark parameters by name" in the
+  command palette (`Ctrl+P`) marks the MIB names or mnemonics you paste, e.g. a list to make a
+  group of; the palette also has "Add marked parameters to a group", and rename or delete for the
+  selected group. Your groups are kept per mission (see the user guide).
 - A parameter with many samples (e.g. over a long time range) takes a while to load; the line
   above the plot shows how many samples have arrived. `Escape` stops loading: what has arrived is
   plotted, with a warning that the data is incomplete. When the plotted parameters are fetched
@@ -35,6 +45,13 @@ A terminal UI for inspecting MUST link telemetry and housekeeping parameters.
   hour/6 hours/…/30 days of that parameter's data (up to its last sample), or one of the 10 most
   recently used ranges. The app starts with the range you used last (the last day up to now
   the very first time).
+- `Ctrl+S` (or "Save plotted data as CSV" in the command palette) saves the plotted parameters'
+  samples to a CSV file, one row per sample: `time_utc,parameter,value` (UTC, ISO 8601). By default
+  all samples fetched for the plot, also those outside the time range shown, at full resolution (the
+  plot itself draws fewer points). Tick "Fetch the full data range from MUST instead" to fetch each
+  parameter's whole data range (first to last sample) again for the file: that can take long,
+  `Escape` stops it (what arrived is saved). It asks before overwriting a file. It proposes the
+  folder of the last file saved while the app runs, at first the current folder.
 - The Y-axis auto-scales by default. The **Y Range** button sets an explicit Min/Max, or goes back
   to auto-scaling; a locked range stays in effect until you choose Auto again.
 - The plot marker style can be cycled through four options (Braille, Standard Definition, High

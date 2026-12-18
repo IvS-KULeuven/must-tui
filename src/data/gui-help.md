@@ -13,13 +13,16 @@ All times are UTC.
 - An invalid regular expression (often a half-typed one) is shown in red below the list; the list keeps the previous
   matches.
 - With a plugin that defines **parameter groups**, the selector next to the plugin button limits the list (and the
-  search) to one group.
+  search) to one group. Your own groups (★) come first; see below.
 
 ## Parameter info
 
 The panel below the list shows the selected parameter's fields from the MIB at once, and its metadata from MUST
 (data type, first and last sample, …) once the selection stays on it for a moment. When it is plotted, also how
 many samples are plotted.
+
+**F9**, or a click on the MIB in the status bar (bottom right), shows the MIB itself: its sources, files and
+versions, how many entries each has, and which source overrides which.
 
 ## Plotting
 
@@ -30,14 +33,34 @@ many samples are plotted.
   in red when something is missing.
 - **Stop** (or `Esc`) stops fetching; what arrived until then is plotted.
 - **Points only** draws the samples without lines; **Clear plot** removes everything.
+- **Save CSV…** (`Ctrl+S`) saves the plotted parameters' samples to a CSV file, one row per sample:
+  `time_utc,parameter,value` (UTC, ISO 8601). By default all samples fetched for the plot, also those outside
+  the time range shown. Tick "Fetch the full data range of each parameter from MUST instead" to fetch each
+  parameter's whole data range (first to last sample) for the file: that can take long, `Esc` stops it (what
+  arrived is saved). It asks before overwriting a file. It proposes the folder of the last file saved while
+  must-gui runs, at first the current folder.
 
 ## Marks
 
 To plot parameters found with different searches together, mark them: click the checkbox in front of a parameter,
 press `Space` (marks the selected parameters, or unmarks them when all of them are marked), or use the list's
 right-click menu (mark or unmark the selected or all shown parameters, clear all marks). Marks stay when the search
-or the group changes; below the list, how many are marked (hover over it for which). **Plot marked** (`Ctrl+M`)
-plots them; the marks stay until you clear them or must-gui stops.
+or the group changes, until you clear them or must-gui stops.
+
+The **Marked** list below the parameter list shows every marked parameter, also those outside the current search
+or group, in the order they were marked; it appears with the first mark. In it, as in the parameter list: select
+one to see its info, `Enter` or double-click plots the selected ones, its checkbox or `Space` unmarks (right-click
+for more). Its header has **Plot marked** (`Ctrl+M`, plots them all), **Clear** (unmarks all; asks first for more
+than 5) and ▾ to fold the list to that line. Drag the line between the two lists to make it taller.
+
+## Your own groups
+
+Make groups of your own from the marked parameters: **Add to group…** in the Marked list's header (or *Groups →
+Add marked to group…*) adds them to one of your groups, or to a new one. To make a group from a list of names,
+*Groups → Mark by name…* marks the MIB names (`CNAA0970`) or mnemonics (`NC01_PRT1`) you paste; check them in the
+Marked list, then add them. Your groups are first in the group selector, with a ★. With one of yours selected, the
+*Groups* button can rename or delete it, and the list's right-click menu removes the selected parameters from it.
+They are kept per mission, also for must-tui (it shows the same groups).
 
 ## Time range
 

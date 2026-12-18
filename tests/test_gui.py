@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -71,6 +72,15 @@ def _fake_must(monkeypatch, authenticated=True, catalog=CATALOG):
     monkeypatch.setattr(fetching, "get_parameter_data", fake_data)
     _fake_metadata(monkeypatch, {})
     return requests, catalog_calls
+
+
+def _status_text(window) -> str:
+    """The status bar's text without its markup (the MIB part is a link)."""
+
+    import html
+    import re
+
+    return html.unescape(re.sub(r"<[^>]+>", "", window.status_label.text()))
 
 
 def _fake_metadata(monkeypatch, records, error=None):
@@ -154,7 +164,7 @@ def test_startup_fills_the_list_and_the_search_filters_it(monkeypatch, qt_app):
 
     async def test(window):
         assert window.list_model.labels == ["TEMP_A [Temp A]", "TEMP_B [Temp B]", "VOLT_C [no description]"]
-        assert "online · 3 parameters · MIB: 1 (local)" in window.status_label.text()
+        assert "online · 3 parameters · MIB: 1 (local)" in _status_text(window)
         await _search(window, "^temp")
         assert window.list_model.labels == ["TEMP_A [Temp A]", "TEMP_B [Temp B]"]
         assert window.match_label.text() == "2 of 3"
@@ -185,7 +195,7 @@ def test_offline_startup_has_no_catalog(monkeypatch, qt_app):
     async def test(window):
         assert window.offline and catalog_calls == []
         assert window.list_model.labels == []
-        assert "· offline ·" in window.status_label.text()
+        assert "· offline ·" in _status_text(window)
         assert "offline" in window.statusBar().currentMessage()
 
     _run(qt_app, test)
@@ -436,7 +446,7 @@ def test_plugin_groups_fill_the_selector_and_filter_the_list(monkeypatch, qt_app
         select = window.group_select
         assert not select.isHidden()
         assert [select.itemText(index) for index in range(select.count())] == ["All parameters (3)", "Temps (2)"]
-        assert "plugin: fake" in window.status_label.text()
+        assert "plugin: fake" in _status_text(window)
         select.setCurrentIndex(1)
         await window._tasks["search"]
         assert window.list_model.labels == ["TEMP_A [Temp A]", "TEMP_B [Temp B]"]
@@ -686,7 +696,7 @@ def test_switching_plugins_brings_commands_groups_and_derived_and_takes_them_awa
         assert window.profile.plugin == "cmds" and window.plugin is loaded
         assert window.statusBar().currentMessage() == "Plugin cmds is active until must-gui stops."
         assert _menu_texts(window.plugin_menu) == ["Use plugin", "Say hello"]
-        assert "plugin: cmds" in window.status_label.text()
+        assert "plugin: cmds" in _status_text(window)
         assert not window.group_select.isHidden()
         window.show()
         QApplication.processEvents()
@@ -884,7 +894,7 @@ def test_marks_stay_across_searches_and_plot_together(monkeypatch, qt_app):
 
     async def test(window):
         window.time_range = DAY
-        assert not window.plot_marked_button.isEnabled() and window.marked_label.text() == ""
+        assert not window.plot_marked_button.isEnabled() and window.marked_panel.isHidden()
 
         # The checkbox (what clicking it does).
         await _search(window, "temp_a")
@@ -892,7 +902,7 @@ def test_marks_stay_across_searches_and_plot_together(monkeypatch, qt_app):
         assert model.flags(model.index(0)) & Qt.ItemFlag.ItemIsUserCheckable
         assert model.setData(model.index(0), Qt.CheckState.Checked.value, Qt.ItemDataRole.CheckStateRole)
         assert list(window.catalog.marked) == ["TEMP_A"]
-        assert window.marked_label.text() == "1 marked" and window.plot_marked_button.isEnabled()
+        assert window.marked_title.text() == "Marked (1)" and window.plot_marked_button.isEnabled()
 
         # Another search: the mark stays; Space marks the selection there.
         await _search(window, "volt")
@@ -901,8 +911,9 @@ def test_marks_stay_across_searches_and_plot_together(monkeypatch, qt_app):
         window.list_view.selectAll()
         QTest.keyClick(window.list_view, Qt.Key.Key_Space)
         assert list(window.catalog.marked) == ["TEMP_A", "VOLT_C"]
-        assert window.marked_label.text() == "2 marked"
-        assert "TEMP_A\nVOLT_C" == window.marked_label.toolTip()
+        assert window.marked_title.text() == "Marked (2)"
+        await asyncio.sleep(0.01)  # the Marked list is refreshed right after
+        assert window.marked_model.labels == ["TEMP_A [Temp A]", "VOLT_C [no description]"]
 
         await _search(window, "")
         assert checked(window) == ["TEMP_A [Temp A]", "VOLT_C [no description]"]
@@ -1115,5 +1126,308 @@ def test_home_goes_back_to_the_plot_as_loaded_after_zoom_redraws_pan_and_y_range
         toolbar.home()
         await _settle(window)
         assert view(canvas) == pytest.approx(loaded)
+
+    _run(qt_app, test)
+
+
+def test_save_csv_saves_the_fetched_samples_or_each_parameters_full_range(monkeypatch, qt_app, tmp_path):
+    import csv
+
+    import must_tui.csv_export as csv_export
+    from must_tui.gui.dialogs import SaveDataDialog
+
+    requests, _ = _fake_must(monkeypatch)
+    answers = []
+
+    async def fake_ask(_title, _question):
+        return answers.pop(0)
+
+    async def fake_metadata(_ctx, name):
+        return [{"provider": "PLATO", "first-sample": "2025-09-01 00:00:00", "last-sample": "2025-09-03 00:00:00"}]
+
+    monkeypatch.setattr(csv_export, "get_parameter_metadata", fake_metadata)
+
+    def rows(path):
+        with open(path, newline="") as file:
+            return list(csv.reader(file))
+
+    async def test(window):
+        monkeypatch.setattr(window, "ask", fake_ask)
+        window.time_range = DAY
+        window.open_save_dialog()  # nothing plotted
+        assert window.findChild(SaveDataDialog) is None and "Nothing is plotted" in window.statusBar().currentMessage()
+
+        await window.plot_parameters(["TEMP_A", "TEMP_B"])
+        window.open_save_dialog()
+        dialog = window._save_dialog
+        name = "TEMP_A_TEMP_B_2025-10-01T0000_2025-10-02T0000.csv"
+        assert dialog.path_edit.text() == str(Path.cwd() / name)  # a fresh start: the current folder
+        assert "the 20 samples of the 2 plotted" in dialog.findChildren(window_module.QLabel)[1].text()
+        assert dialog.full_range_box.isEnabled() and not dialog.full_range_box.isChecked()
+        dialog.full_range_box.setChecked(True)
+        assert not dialog.warning_label.isHidden()  # the warning shows while ticked
+        dialog.full_range_box.setChecked(False)
+
+        path = tmp_path / "plot.csv"
+        dialog.path_edit.setText(str(path))
+        dialog.save_button.click()  # the default: the fetched samples, no request
+        await window._tasks["save"]
+        saved = rows(path)
+        assert saved[0] == ["time_utc", "parameter", "value"] and len(saved) == 21
+        assert saved[1] == ["2025-10-01T00:00:00.000", "TEMP_A", "0.0"]
+        assert window.statusBar().currentMessage() == f"Saved 20 samples of 2 parameter(s) to {path}."
+        window.open_save_dialog()  # next time: the folder of the last file saved, in this session
+        assert window._save_dialog.path_edit.text() == str(tmp_path.resolve() / name)
+        window._save_dialog.reject()
+
+        assert await window.save_csv(str(tmp_path)) is None  # a directory
+        answers.append(False)  # exists: not overwritten
+        assert await window.save_csv(str(path)) is None and len(rows(path)) == 21
+
+        before = len(requests)
+        answers.append(True)
+        summary = await window.save_csv(str(path), full_range=True)  # each parameter's whole range, fetched again
+        assert sorted(requests[before:]) == [("TEMP_A", "2025-09-01 00:00:00", "2025-09-03 00:00:00"),
+                                             ("TEMP_B", "2025-09-01 00:00:00", "2025-09-03 00:00:00")]
+        assert summary.severity == "information" and rows(path)[1][0] == "2025-09-01T00:00:00.000"
+        assert window.plot_model.names() == ["TEMP_A", "TEMP_B"]  # the plot didn't change
+        assert len(window.plot_model.series[0].timestamps) == 10
+
+    _run(qt_app, test)
+
+
+def test_offline_the_full_range_can_not_be_chosen(monkeypatch, qt_app):
+    _fake_must(monkeypatch, authenticated=False)
+
+    async def test(window):
+        window.plot_model.add("TEMP_A", [dt.datetime(2025, 10, 1)], [1.0], DAY)
+        window.open_save_dialog()
+        assert not window._save_dialog.full_range_box.isEnabled()
+        assert Path(window._save_dialog.path_edit.text()).parent == Path.cwd()  # a new window: not remembered
+
+    _run(qt_app, test)
+
+
+MANY = {f"PAR_{i}": {"description": f"Par {i}"} for i in range(8)}
+
+
+def test_the_marked_list_shows_every_mark_above_the_results(monkeypatch, qt_app):
+    """User: the only way to see the marked parameters was hovering over "N marked"."""
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    requests, _ = _fake_must(monkeypatch, catalog=MANY)
+    answers = []
+
+    async def fake_ask(_title, _question):
+        return answers.pop(0)
+
+    async def settle():
+        await asyncio.sleep(0.01)  # the Marked list is refreshed right after a mark changes
+
+    async def test(window):
+        monkeypatch.setattr(window, "ask", fake_ask)
+        window.resize(1200, 800)
+        window.show()  # not _activate(): keys go to the lists directly, no window shortcut is used
+        assert window.marked_panel.isHidden()
+
+        # Marks from two searches and outside the group: all in the Marked list, in marking order.
+        await _search(window, "par_3")
+        QApplication.processEvents()
+
+        def list_geometry():
+            return window.list_view.mapTo(window, window.list_view.rect().topLeft()), window.list_view.height()
+
+        (top, height) = list_geometry()
+        window.set_marks(["PAR_3"], True)
+        await settle()
+        QApplication.processEvents()
+        # The first mark doesn't shift the results down (user: confusing): they get shorter at the bottom.
+        assert list_geometry()[0] == top and list_geometry()[1] < height
+        await _search(window, "par_1")
+        window.set_marks(["PAR_1"], True)
+        window.catalog.set_groups({"low": frozenset({"PAR_0", "PAR_1"})})
+        window._update_group_select()
+        window.select_group("low")
+        await _search(window, "")
+        await settle()
+        assert window.marked_panel.isVisible() and window.marked_title.text() == "Marked (2)"
+        assert window.marked_model.labels == ["PAR_3 [Par 3]", "PAR_1 [Par 1]"]
+        assert "PAR_3 [Par 3]" not in window.list_model.labels  # not in the group, still in the Marked list
+        panel = window.marked_panel.mapTo(window, window.marked_panel.rect().topLeft()).y()
+        results_bottom = window.match_label.mapTo(window, window.match_label.rect().bottomLeft()).y()
+        assert panel > results_bottom  # below the results and their count
+        rows = window.marked_view.viewport().height() // window.marked_view.sizeHintForRow(0)
+        assert rows >= 2  # high enough for its rows
+
+        # Selecting in the Marked list shows the info; Enter plots the selected ones.
+        window.marked_view.setFocus()
+        window.marked_view.setCurrentIndex(window.marked_model.index(0))
+        assert window.info_name == "PAR_3"
+        QTest.keyClick(window.marked_view, Qt.Key.Key_Return)
+        await window._tasks["plot"]
+        assert window.plot_model.names() == ["PAR_3"]
+
+        # Unticking a checkbox in the Marked list unmarks: gone there, and unticked in the results.
+        model = window.marked_model
+        assert model.setData(model.index(1), Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
+        await settle()
+        assert window.marked_model.labels == ["PAR_3 [Par 3]"] and list(window.catalog.marked) == ["PAR_3"]
+        row = window.list_model.labels.index("PAR_1 [Par 1]")
+        assert window.list_model.data(window.list_model.index(row), Qt.ItemDataRole.CheckStateRole) \
+            == Qt.CheckState.Unchecked
+
+        # Space in the Marked list unmarks the selected ones; the last one hides it.
+        window.marked_view.selectAll()
+        QTest.keyClick(window.marked_view, Qt.Key.Key_Space)
+        await settle()
+        assert window.catalog.marked == {} and window.marked_panel.isHidden()
+
+        # Folding leaves the header line.
+        window.set_marks(["PAR_0"], True)
+        await settle()
+        window.fold_button.setChecked(True)
+        assert window.marked_view.isHidden() and window.marked_panel.height() <= window.marked_header.height() + 4
+        window.fold_button.setChecked(False)
+        assert window.marked_view.isVisible()
+
+        # Clear: at most 5 at once without asking; more asks first.
+        window.ask_clear_marks()
+        assert window.catalog.marked == {}
+        window.select_group(None)
+        await _search(window, "")
+        window.set_marks(window._shown_names(), True)  # 8
+        answers.append(False)
+        window.clear_marks_button.click()
+        await window._tasks["clear-marks"]
+        assert len(window.catalog.marked) == 8
+        answers.append(True)
+        window.clear_marks_button.click()
+        await window._tasks["clear-marks"]
+        assert window.catalog.marked == {}
+
+        # A parameter that is gone after a rebuild (e.g. a previous plugin's derived one) leaves the Marked list.
+        window.set_marks(["PAR_7"], True)
+        del window.catalog.parameters["PAR_7"]
+        await window._apply_catalog()
+        await settle()
+        assert window.catalog.marked == {} and window.marked_panel.isHidden()
+
+    _run(qt_app, test)
+
+
+def test_f9_and_the_status_bars_mib_show_the_mib_info(monkeypatch, qt_app):
+    """The TUI's F9: the MIB's sources, versions, which source overrides which."""
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _fake_must(monkeypatch)
+
+    async def test(window):
+        await _activate(window)
+        window.list_view.setFocus()
+        QTest.keyClick(window.list_view, Qt.Key.Key_F9)
+        dialog = window._mib_dialog
+        assert dialog is not None and dialog.isVisible() and dialog.windowTitle() == "MIB info"
+        shown = dialog.findChild(window_module.QTextBrowser).toPlainText()
+        assert "Mission" in shown and "PCF entries" in shown
+        assert "F5 to fetch" not in shown and "must-tui does (F5)" in shown  # the TUI's key isn't the GUI's
+        assert '<a href="mib">MIB: 1 (local)</a>' in window.status_label.text()
+
+        dialog.close()
+        window.status_label.linkActivated.emit("mib")  # a click on the MIB in the status bar
+        assert window._mib_dialog is not dialog and window._mib_dialog.isVisible()
+        again = window._mib_dialog
+        QTest.keyClick(window.list_view, Qt.Key.Key_F9)  # open already: the same window, to the front
+        assert window._mib_dialog is again
+        again.close()
+
+    _run(qt_app, test)
+
+
+def test_your_own_groups_from_marks_and_names(monkeypatch, qt_app):
+    """User: create a group not only from matched parameters, but from a list of names (MIB name or mnemonic)."""
+
+    import json
+
+    from must_tui.user_groups import user_groups_path
+
+    _fake_must(monkeypatch)
+    answers = []
+
+    async def fake_ask(_title, _question):
+        return answers.pop(0)
+
+    def groups_in_selector(window):
+        return [window.group_select.itemText(i) for i in range(window.group_select.count())
+                if window.group_select.itemText(i)]
+
+    async def test(window):
+        monkeypatch.setattr(window, "ask", fake_ask)
+        assert not window.group_select.isVisible() and window.groups_button.isEnabled()
+
+        # Mark by name: a MIB name and a mnemonic (the MIB's description), any case; unknown ones are reported.
+        summary = window.mark_by_names("volt_c, icu_term_1\nNOPE")
+        assert list(window.catalog.marked) == ["VOLT_C", "TEMP_A"]
+        assert summary.severity == "warning" and "Not found: NOPE." in summary.message
+
+        # Add marked to group, through the real dialog: a new group, first in the selector with ★.
+        task = asyncio.ensure_future(window.add_marked_to_group())
+        await asyncio.sleep(0.05)
+        dialog = window._input_dialog
+        assert dialog.isVisible() and "2 marked" in dialog.labelText()
+        dialog.setTextValue("My temps")
+        dialog.accept()
+        await task
+        assert json.loads(user_groups_path(None).read_text())["groups"] == [
+            {"name": "My temps", "parameters": ["VOLT_C", "TEMP_A"]}
+        ]
+        assert groups_in_selector(window) == ["All parameters (3)", "★ My temps (2)"]
+
+        # Select it: the list shows its parameters; remove one; rename; the selection follows.
+        window.select_group("My temps")
+        await window._tasks["search"]
+        assert window.list_model.labels == ["TEMP_A [Temp A]", "VOLT_C [no description]"]
+        window.list_view.setCurrentIndex(window.list_model.index(1))
+        window.remove_selected_from_group()
+        await window._tasks["search"]
+        assert window.list_model.labels == ["TEMP_A [Temp A]"]
+        assert window.user_groups.groups == {"My temps": ["TEMP_A"]}
+
+        monkeypatch.setattr(window, "ask_text", lambda *_a, **_k: asyncio.sleep(0, result="Board temps"))
+        await window.rename_group()
+        assert window.catalog.group == "Board temps" and "★ Board temps (1)" in groups_in_selector(window)
+
+        # A plugin group's name is refused.
+        window.catalog.set_groups({"Plugin group": frozenset({"TEMP_B"})})
+        await window.add_marked_to_group("Plugin group")
+        assert "Plugin group" not in window.user_groups.groups
+        window._update_group_select()
+        assert groups_in_selector(window)[-1] == "Plugin group (1)"  # after yours (and a separator)
+
+        # Delete asks first; then back to all parameters.
+        answers.append(False)
+        await window.delete_group()
+        assert "Board temps" in window.user_groups.groups
+        answers.append(True)
+        await window.delete_group()
+        assert window.user_groups.groups == {} and window.catalog.group is None
+
+    _run(qt_app, test)
+
+
+def test_a_new_window_shows_the_groups_of_the_file(monkeypatch, qt_app):
+    from must_tui.user_groups import UserGroups, user_groups_path
+
+    _fake_must(monkeypatch)
+    UserGroups(user_groups_path(None)).add("Saved", ["TEMP_B", "NOT_IN_THE_CATALOG"])
+
+    async def test(window):
+        assert window.catalog.is_user_group("Saved")
+        assert [window.group_select.itemText(i) for i in range(window.group_select.count())] == [
+            "All parameters (3)", "★ Saved (1)"
+        ]
 
     _run(qt_app, test)

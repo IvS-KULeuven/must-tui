@@ -12,6 +12,7 @@ def _isolated_cache_dir(tmp_path, monkeypatch):
     """
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))  # the user's parameter groups (`user_groups`)
 
 
 @pytest.fixture(autouse=True)

@@ -24,7 +24,7 @@ from textual.reactive import var
 from textual.screen import Screen
 from textual.events import MouseScrollDown, MouseScrollUp, MouseDown, MouseUp, MouseMove
 from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, OptionList, Select, Static
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
 from textual.worker import WorkerCancelled, WorkerFailed
 from textual_plotext import PlotextPlot as PlotWidget
 # plotext is not a direct dependency: it is the plotting engine textual-plotext (a dependency) wraps. Used
@@ -33,11 +33,13 @@ from textual_plotext import PlotextPlot as PlotWidget
 import plotext
 
 from must_tui.dialogs import (
+    TextDialog,
     ErrorDialog,
     HelpDialog,
     MibInfoDialog,
     PluginDialog,
     PluginMarkdownDialog,
+    SaveDataDialog,
     TimeRangeDialog,
     WarningDialog,
     YAxisRangeDialog,
@@ -64,6 +66,7 @@ from must_tui.plugins import (
 from must_tui.catalog import ParameterCatalog
 from must_tui.plot_model import MAX_PLOT_MATCHES, PLOT_MATCHES_CONFIRM  # noqa: F401 (module globals, patched by tests)
 from must_tui.plot_model import PlotModel, merge_reload, plot_summary, reload_outcome
+from must_tui.csv_export import default_file_name, export_data, fetch_full_ranges, save_summary, write_csv
 from must_tui.fetching import MAX_PARALLEL_FETCHES, Fetcher  # noqa: F401 -- also imported from here
 from must_tui.profile import MissionProfile, load_profile
 from must_tui.startup_plot import StartupPlot
@@ -79,6 +82,7 @@ from must_tui.search import (  # noqa: F401 -- also imported from here by tests 
     SearchFields,
     match_options,
 )
+from must_tui.user_groups import UserGroups, user_groups_path
 from must_tui.time_ranges import (
     add_recent_time_range,
     data_range_presets,
@@ -683,6 +687,9 @@ class ParameterGroupSelect(Select[str]):
 
 
 GROUP_SELECT_PROMPT = "All parameters"
+
+USER_GROUP_MARK = "★ "
+"""Before the user's own groups in the group selector (they come first)."""
 """The group selector's choice for no group."""
 
 GROUP_SELECT_MAX_WIDTH = 50
@@ -718,13 +725,42 @@ class ParameterList(OptionList):
         Binding("a", "mark_shown(True)", "Mark all shown"),
         Binding("c", "mark_shown(False)", "Unmark shown"),
         Binding("C", "clear_marks", "Unmark all"),
+        Binding("delete", "remove_from_group", "Remove from group"),
     ]
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "remove_from_group":  # only with one of the user's groups selected
+            return self.app.catalog.is_user_group(self.app.catalog.group) or None
+        return True
+
+    def action_remove_from_group(self) -> None:
+        self.app.remove_highlighted_from_group()
 
     def action_toggle_mark(self) -> None:
         self.app.toggle_mark_highlighted()
 
     def action_mark_shown(self, mark: bool) -> None:
         self.app.mark_shown(mark)
+
+    def action_clear_marks(self) -> None:
+        self.app.action_clear_marks()
+
+
+class MarkedList(OptionList):
+    """The marked parameters, all of them (also outside the search and the group), in marking order; below the
+    parameter list, hidden while nothing is marked. Enter picks one as in the parameter list; Space unmarks."""
+
+    BINDINGS = [
+        Binding("space", "unmark", "Unmark"),
+        Binding("g", "add_to_group", "Add to group"),
+        Binding("C", "clear_marks", "Unmark all"),
+    ]
+
+    def action_add_to_group(self) -> None:
+        self.app.add_marked_to_group()
+
+    def action_unmark(self) -> None:
+        self.app.unmark_highlighted_marked()
 
     def action_clear_marks(self) -> None:
         self.app.action_clear_marks()
@@ -737,6 +773,7 @@ class MainScreen(Screen[None]):
         # find `self.screen` is already this MainScreen, but `#status-bar` not yet in the DOM. `on_mount` only
         # fires once this screen and its composed children actually exist, so it's the reliable place for this.
         cast(Any, self.app)._update_status_bar()
+        cast(Any, self.app)._update_marked_title()
 
     def compose(self) -> ComposeResult:
         app = cast(Any, self.app)
@@ -750,7 +787,11 @@ class MainScreen(Screen[None]):
             group_select.display = False  # until a plugin provides groups
             yield group_select
         with Horizontal(id="main-container"):
-            yield ParameterList(*app._list_options(app.visible_options(app.options)), markup=False, id="parameter-list")
+            with Vertical(id="list-column"):
+                yield ParameterList(
+                    *app._list_options(app.visible_options(app.options)), markup=False, id="parameter-list"
+                )
+                yield MarkedList(*app._marked_options(), markup=False, id="marked-list")
             with Vertical():
                 with Horizontal(id="info-container"):
                     yield ParameterInfo()
@@ -790,6 +831,7 @@ class MUSTApp(App[None]):
         Binding("ctrl+z", "toggle_plot_maximized", "Maximize plot"),
         Binding("ctrl+t", "plot_matches", "Plot all matches"),
         Binding("ctrl+y", "plot_marked", "Plot marked"),
+        Binding("ctrl+s", "save_data", "Save plotted data as CSV", show=False),
         # Not shown in the footer, to keep it short -- all still work as keys everywhere, and are listed in
         # the Help dialog (F1).
         Binding("ctrl+j", "toggle_jump", "Toggle Jump Mode", show=False),
@@ -971,7 +1013,13 @@ class MUSTApp(App[None]):
         self._time_range_history_path = get_time_range_history_path(
             mission=None if self.profile.legacy else self.profile.name
         )
+        self.user_groups = UserGroups(user_groups_path(None if self.profile.legacy else self.profile.name))
+        """The user's own parameter groups (see `user_groups`): read here (a small file), shown with the catalog."""
+        self.user_groups.load()
         self.offline_mode = False
+        self.save_directory: Path | None = None
+        """The folder of the last CSV file saved in this session (`None`: the current folder). Never stored: each
+        start begins in the current folder again."""
         self.pars: dict[str, dict] = {}
         self.catalog = ParameterCatalog()
         """The parameters offered: MUST's catalog, described by the MIB, plus derived ones; groups and marks."""
@@ -1071,7 +1119,9 @@ class MUSTApp(App[None]):
         self.matplotlib_plotter.set_context(self.must_ctx)
 
         self.install_screen(MainScreen(), name="main")
-        self.switch_screen("main")
+        # Awaited: until the screen's widgets are mounted, querying them (the button below, `--plot`'s search box)
+        # finds nothing.
+        await self.switch_screen("main")
         self._update_plot_backend_button()
 
         if auth_failed:
@@ -1089,6 +1139,8 @@ class MUSTApp(App[None]):
 
         if self._plugin_error:
             self.notify(self._plugin_error, title="Plugin", severity="warning")
+        if self.user_groups.warning:
+            self.notify(self.user_groups.warning, title="Groups", severity="warning")
         for warning in self._plugin_warnings:
             self.notify(warning, title="Plugin", severity="warning")
         if self.mib.warning:
@@ -1237,8 +1289,10 @@ class MUSTApp(App[None]):
 
         plugin = self.plugin if self.plugin is not None and self.plugin.has_hook("parameter_description") else None
         describe = (lambda *args: plugin.call("parameter_description", *args)) if plugin is not None else None
+        self.catalog.set_user_groups(self.user_groups.groups)
         self.catalog.rebuild(describe)
         self._update_marked_title()
+        self._update_group_select()  # the user's groups' sizes (the plugin's come from a worker)
         self._refresh_parameter_list()
 
     def _apply_group_filter(self) -> None:
@@ -1317,7 +1371,10 @@ class MUSTApp(App[None]):
             if not select.is_mounted:
                 return
         select.display = bool(self.catalog.groups)
-        options = [(f"{name} ({size:,})", name) for name, size in self.catalog.group_sizes()]
+        options = [
+            (f"{USER_GROUP_MARK if self.catalog.is_user_group(name) else ''}{name} ({size:,})", name)
+            for name, size in self.catalog.group_sizes()
+        ]
         select.set_options(options)
         if options:
             select.styles.width = group_select_width((label for label, _ in options), GROUP_SELECT_PROMPT)
@@ -1331,6 +1388,7 @@ class MUSTApp(App[None]):
             return
         self.catalog.group = group
         self._apply_group_filter()
+        self.refresh_bindings()  # Delete in the list depends on the group
 
     @staticmethod
     def visible_options(matches: list[str]) -> list[str | Option]:
@@ -1388,13 +1446,63 @@ class MUSTApp(App[None]):
             option_list.highlighted = index + 1
         self._update_marked_title(option_list)
 
-    def _update_marked_title(self, option_list: OptionList | None = None) -> None:
-        if option_list is None:
-            controls = self._get_main_controls()
-            if controls is None:
-                return
+    def _marked_options(self) -> list[Option]:
+        """The Marked list's entries: the marked parameters' labels, in marking order (id = label)."""
+
+        labels = (self.catalog.label_of(name) for name in self.catalog.marked)
+        return [Option(label, id=label) for label in labels if label]
+
+    def _update_marked_title(self, _option_list: OptionList | None = None) -> None:
+        """Refill the Marked list below the parameter list (after any change of the marks), shown while some are."""
+
+        if not self._main_screen_active():
+            return
+        try:
+            marked_list = self.screen.query_one("#marked-list", MarkedList)
+        except NoMatches:
+            return
+        options = self._marked_options()
+        if [option.id for option in options] != [
+            marked_list.get_option_at_index(index).id for index in range(marked_list.option_count)
+        ]:
+            highlighted = marked_list.highlighted
+            marked_list.set_options(options)
+            if options and highlighted is not None:
+                marked_list.highlighted = min(highlighted, len(options) - 1)
+        marked_list.border_title = f"Marked ({len(options):,})"
+        if not options and marked_list.has_focus:
+            self._focus_parameter_list()  # it disappears
+        marked_list.display = bool(options)
+
+    def unmark_highlighted_marked(self) -> None:
+        """Space in the Marked list: unmark its highlighted parameter (also its ✓ in the parameter list)."""
+
+        if not self._main_screen_active():
+            return
+        try:
+            marked_list = self.screen.query_one("#marked-list", MarkedList)
+        except NoMatches:
+            return
+        index = marked_list.highlighted
+        if index is None:
+            return
+        label = marked_list.get_option_at_index(index).id or ""
+        name = self.catalog.name_of(label)
+        if name is None or not self.catalog.set_mark(name, False):
+            return
+        controls = self._get_main_controls()
+        if controls is not None:
             option_list = controls[1]
-        option_list.border_title = f"{len(self.catalog.marked)} marked" if self.catalog.marked else None
+            try:  # a marked entry has its label as id
+                option_list.replace_option_prompt_at_index(option_list.get_option_index(label), label)
+            except OptionDoesNotExist:
+                pass  # not in the list shown now
+        self._update_marked_title()
+
+    def _focus_parameter_list(self) -> None:
+        controls = self._get_main_controls()
+        if controls is not None:
+            controls[1].focus()
 
     def mark_shown(self, mark: bool) -> None:
         """Mark (`a`) or unmark (`c`) every parameter in the list shown now; marks of other parameters stay."""
@@ -1425,6 +1533,217 @@ class MUSTApp(App[None]):
             self.notify("No parameters are marked: Space in the parameter list marks one.", title="Plot")
             return
         self.plot_parameters(list(self.catalog.marked))
+
+    # --- the user's groups (user_groups) ----------------------------------------------------------------------
+
+    @work(exclusive=True, group="groups", exit_on_error=False)
+    async def mark_by_names_dialog(self) -> None:
+        text = await self.push_screen_wait(TextDialog(
+            "Mark by name",
+            "MIB names (CNAA0970) or mnemonics (NC01_PRT1), one per line or separated by spaces or commas:",
+            multiline=True, ok_label="Mark",
+        ))
+        if text is not None:
+            self.mark_by_names(text)
+
+    def mark_by_names(self, text: str) -> int:
+        """Mark the parameters named in `text` (see `ParameterCatalog.resolve_names()`); returns how many were
+        marked. Notifies what wasn't found and which mnemonics gave several parameters."""
+
+        resolved = self.catalog.resolve_names(text)
+        added = sum(self.catalog.set_mark(name, True) for name in resolved.names)
+        self._refresh_mark_prompts()
+        message = (f"Marked {added:,} parameter(s) ({len(resolved.names):,} found, "
+                   f"{len(self.catalog.marked):,} marked in all).")
+        if resolved.unknown:
+            message += " Not found: " + ", ".join(resolved.unknown) + "."
+        if resolved.ambiguous:
+            message += " Several parameters for: " + "; ".join(
+                f"{word} ({', '.join(names)})" for word, names in resolved.ambiguous.items()) + "."
+        problem = resolved.unknown or not resolved.names
+        self.notify(message, title="Marks", severity="warning" if problem else "information")
+        return added
+
+    def _refresh_mark_prompts(self) -> None:
+        """Show the ✓ of every parameter in the list as the marks are now, and the Marked list."""
+
+        controls = self._get_main_controls()
+        if controls is not None:
+            option_list = controls[1]
+            marked = self.catalog.marked
+            for index in range(option_list.option_count):
+                option = option_list.get_option_at_index(index)
+                label = self._option_label(option)
+                name = self.catalog.name_of(label)
+                if option.id == SHOW_ALL_MATCHES_ID or name is None:
+                    continue
+                prompt = MARK_PREFIX + label if name in marked else label
+                if str(option.prompt) != prompt:
+                    option_list.replace_option_prompt_at_index(index, prompt)
+        self._update_marked_title()
+
+    @work(exclusive=True, group="groups", exit_on_error=False)
+    async def add_marked_to_group(self) -> None:
+        """Add the marked parameters to one of the user's groups, or a new one (asked)."""
+
+        if not self._main_screen_active():
+            return
+        marked = list(self.catalog.marked)
+        if not marked:
+            self.notify("No parameters are marked: Space in the parameter list marks one.", title="Groups")
+            return
+        current = self.catalog.group if self.catalog.is_user_group(self.catalog.group) else ""
+        name = await self.push_screen_wait(TextDialog(
+            "Add to group",
+            f"Add the {len(marked):,} marked parameter(s) to the group: type a new name, or pick one of yours.",
+            text=current, choices=list(self.user_groups.groups), ok_label="Add",
+        ))
+        if name is None:
+            return
+        try:
+            group, added = self.user_groups.add(name, marked, reserved=self.catalog.plugin_groups)
+        except ValueError as exc:
+            self.notify(str(exc), title="Groups", severity="warning")
+            return
+        self._user_groups_changed()
+        size = len(self.user_groups.groups[group])
+        self.notify(f"Added {added:,} parameter(s) to your group '{group}' ({size:,} in it). The marks stay.",
+                    title="Groups")
+
+    def remove_highlighted_from_group(self) -> None:
+        """Delete in the parameter list: remove the highlighted parameter from the user's group selected."""
+
+        group = self.catalog.group
+        controls = self._get_main_controls()
+        if controls is None or not self.catalog.is_user_group(group):
+            return
+        option_list = controls[1]
+        if option_list.highlighted is None:
+            return
+        name = self.catalog.name_of(self._option_label(option_list.get_option_at_index(option_list.highlighted)))
+        if name is None:
+            return
+        try:
+            self.user_groups.remove(group, [name])
+        except ValueError as exc:
+            self.notify(str(exc), title="Groups", severity="warning")
+            return
+        highlighted = option_list.highlighted
+        self._user_groups_changed()
+        if option_list.option_count:
+            option_list.highlighted = min(highlighted, option_list.option_count - 1)
+        self.notify(f"Removed {name} from your group '{group}'.", title="Groups")
+
+    @work(exclusive=True, group="groups", exit_on_error=False)
+    async def rename_group(self) -> None:
+        group = self.catalog.group
+        if not self.catalog.is_user_group(group):
+            return
+        new_name = await self.push_screen_wait(
+            TextDialog("Rename group", f"New name for your group '{group}':", text=group, ok_label="Rename")
+        )
+        if new_name is None or new_name.strip() == group:
+            return
+        try:
+            new_name = self.user_groups.rename(group, new_name, reserved=self.catalog.plugin_groups)
+        except ValueError as exc:
+            self.notify(str(exc), title="Groups", severity="warning")
+            return
+        self.catalog.group = new_name
+        self._user_groups_changed()
+        self.notify(f"Renamed your group '{group}' to '{new_name}'.", title="Groups")
+
+    @work(exclusive=True, group="groups", exit_on_error=False)
+    async def delete_group(self) -> None:
+        group = self.catalog.group
+        if not self.catalog.is_user_group(group):
+            return
+        size = len(self.user_groups.groups.get(group, []))
+        if not await self.push_screen_wait(ErrorDialog(
+            title="[b]Delete group?[/]",
+            error_message=f"Delete your group '{group}' ({size:,} parameters)? The parameters stay, only the group "
+                          "goes.",
+            ok_label="Delete", cancel_label="Cancel",
+        )):
+            return
+        try:
+            self.user_groups.delete(group)
+        except ValueError as exc:
+            self.notify(str(exc), title="Groups", severity="warning")
+            return
+        self._user_groups_changed()
+        self.notify(f"Deleted your group '{group}'.", title="Groups")
+
+    def _user_groups_changed(self) -> None:
+        """Show the user's groups as `user_groups` has them now (a deleted selected group: back to all)."""
+
+        self.catalog.set_user_groups(self.user_groups.groups)
+        self._update_group_select()
+        self._apply_group_filter()
+        self.refresh_bindings()  # Delete in the list depends on the group
+
+    def action_save_data(self) -> None:
+        """Save the plotted data as CSV (asks where, and whether to fetch each parameter's full data range)."""
+
+        if not self._main_screen_active():
+            return
+        if not self.plot_model.names():
+            self.notify("Nothing is plotted: there is no data to save.", title="Save")
+            return
+        self.save_data()
+
+    @work(exclusive=True, group="save", exit_on_error=False)
+    async def save_data(self) -> None:
+        try:
+            await self._save_data()
+        except Exception as exc:
+            log.error(f"Saving the plotted data failed: {exc!r}")
+            self.notify(f"Saving the plotted data failed: {exc}", title="Save", severity="error")
+
+    async def _save_data(self) -> None:
+        names = self.plot_model.names()
+        default_path = str((self.save_directory or Path.cwd()) / default_file_name(names, self.time_range))
+        samples = export_data(self.plot_model.series).count
+        answer = await self.push_screen_wait(
+            SaveDataDialog(default_path, samples, len(names), can_fetch=self.must_ctx.authenticated)
+        )
+        if answer is None:
+            return
+        path, full_range = answer
+        target = Path(path).expanduser()
+        if target.is_dir():
+            self.notify(f"{target} is a directory: enter a file name.", title="Save", severity="warning")
+            return
+        if target.exists():
+            overwrite = await self.push_screen_wait(
+                ErrorDialog(title="[b]Overwrite?[/]", error_message=f"{target} exists. Overwrite it?",
+                            ok_label="Overwrite", cancel_label="Cancel")
+            )
+            if not overwrite:
+                return
+        left_out: dict[str, str] = {}
+        incomplete: list[str] = []
+        if full_range:
+            with self._stoppable_fetch(f"Fetching the full data range of {len(names)} parameter(s)…") as (
+                stop, set_progress
+            ):
+                fetched = await fetch_full_ranges(self.fetcher, names, stop, set_progress)
+            data, left_out, incomplete = fetched.data, fetched.left_out, fetched.incomplete
+        else:
+            data = export_data(self.plot_model.series)
+        if not data.count:
+            details = "; ".join(f"{name}: {why}" for name, why in left_out.items())
+            self.notify("No samples to save" + (f" ({details})." if details else "."), title="Save",
+                        severity="warning")
+            return
+        try:
+            rows = await asyncio.to_thread(write_csv, target, data)
+        except OSError as exc:
+            self.notify(f"Saving {target} failed: {exc}", title="Save", severity="warning")
+            return
+        self.save_directory = target.resolve().parent  # proposed next time, in this session
+        summary = save_summary(target, rows, len(data.samples), left_out, incomplete)
+        self.notify(summary.message, title="Save", severity=summary.severity)
 
     def action_clear_marks(self) -> None:
         """Unmark every marked parameter, also those not in the list shown now."""
@@ -2164,9 +2483,29 @@ class MUSTApp(App[None]):
             self.action_plot_marked,
         )
         yield SystemCommand(
+            "Save plotted data as CSV",
+            "The samples fetched for the plot, or each parameter's full data range from MUST (Ctrl+S)",
+            self.action_save_data,
+        )
+        yield SystemCommand(
             "Clear marks", "Unmark all marked parameters, also those not shown (C in the parameter list)",
             self.action_clear_marks,
         )
+        yield SystemCommand(
+            "Mark parameters by name", "Paste MIB names or mnemonics (NC01_PRT1): they are marked",
+            self.mark_by_names_dialog,
+        )
+        yield SystemCommand(
+            "Add marked parameters to a group",
+            "To one of your groups, or a new one (g in the Marked list)",
+            self.add_marked_to_group,
+        )
+        group = self.catalog.group
+        if self.catalog.is_user_group(group):
+            yield SystemCommand(f"Rename group '{group}'", "Your group selected in the group selector",
+                                self.rename_group)
+            yield SystemCommand(f"Delete group '{group}'", "Your group selected (the parameters stay)",
+                                self.delete_group)
         if self.plugin is None:
             return
         for command in self.plugin_commands.values():

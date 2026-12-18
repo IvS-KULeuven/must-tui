@@ -14,6 +14,7 @@ import importlib.resources
 import inspect
 import re
 from collections.abc import Callable, Coroutine
+from pathlib import Path
 from typing import Any
 
 from egse.log import logging
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListView,
@@ -41,10 +43,12 @@ from PySide6.QtWidgets import (
 )
 
 from must_tui.catalog import ParameterCatalog
-from must_tui.gui.dialogs import AUTO, YRangeDialog
+from must_tui.csv_export import default_file_name, export_data, fetch_full_ranges, save_summary, write_csv
+from must_tui.gui.dialogs import AUTO, SaveDataDialog, YRangeDialog
+from must_tui.user_groups import UserGroups, user_groups_path
 from must_tui.datetimes import TimeRange, format_datetime, naive_utc, parse_datetime
 from must_tui.fetching import Fetcher
-from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async
+from must_tui.mib_source import MibLoadResult, format_mib_status, load_mib_async, mib_info_markdown
 from must_tui.must import MustContext, get_parameter_metadata, load_parameter_catalog_async, login
 from must_tui.parameter_metadata import PARAMETER_METADATA_FIELDS, metadata_for_provider, parameter_data_range
 from must_tui.plot_model import (
@@ -94,6 +98,8 @@ WINDOW_KEYS = [
     ("F1", "show_help", "This help"),
     ("Ctrl+F", "focus_search", "Go to the search field"),
     ("Ctrl+M", "plot_marked", "Plot the marked parameters"),
+    ("Ctrl+S", "open_save_dialog", "Save the plotted data as CSV"),
+    ("F9", "show_mib_info", "MIB info: sources, versions, which source overrides which"),
     ("Esc", "stop_fetching", "Stop fetching (what arrived is plotted)"),
     ("Ctrl+Q", "close", "Quit"),
 ]
@@ -112,11 +118,20 @@ RESERVED_KEYS = frozenset(
 )
 """Keys a plugin command can't have in the GUI: the window's own, and the text fields' editing keys."""
 
+GUI_MIB_REFRESH_HINT = (
+    "must-gui doesn't fetch remote MIB sources again yet: must-tui does (F5), and must-gui uses its cached copy "
+    "at the next start."
+)
+"""The MIB info's line on refreshing (the TUI's says F5)."""
+
 HELP_FILE = "data/gui-help.md"
 """The help (F1), in the package (`src/data/` in the repository)."""
 
 WINDOW_MARGIN = 8
 """Pixels between the window's edges and its content (and between the two panes)."""
+
+USER_GROUP_MARK = "★ "
+"""Before the user's own groups in the group selector."""
 
 GROUP_SELECT_MAX_ROWS = 20
 """Rows the group selector's dropdown shows at most; it scrolls for more."""
@@ -155,8 +170,11 @@ def qt_key(key: str) -> str:
     return "+".join(part(name) for name in key.split("+"))
 
 
-MARKED_TOOLTIP_NAMES = 30
-"""How many marked names the "N marked" label's tooltip lists."""
+MARKED_ROWS = 6
+"""How many rows the Marked list shows before it scrolls (until the user drags the splitter above it)."""
+
+CLEAR_MARKS_CONFIRM = 5
+"""Clearing more marks than this asks first."""
 
 
 class ParameterListModel(QAbstractListModel):
@@ -231,9 +249,14 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.profile = profile
         self.offline = False
+        self.save_directory: Path | None = None
+        """The folder of the last CSV file saved in this session (`None`: the current folder). Never stored: each
+        start begins in the current folder again."""
         self.plugin: LoadedPlugin | None = None
         self.mib = MibLoadResult()
         self.catalog = ParameterCatalog()
+        self.user_groups = UserGroups(user_groups_path(None if profile.legacy else profile.name))
+        """The user's own parameter groups (see `user_groups`), loaded in `start()`."""
         self.fetcher = Fetcher(
             profile.data_provider, self.catalog, on_progress=self._show_progress, on_busy=self._busy_changed,
             stop_hint="",
@@ -281,6 +304,14 @@ class MainWindow(QMainWindow):
         self.group_select.setStyleSheet("QComboBox { combobox-popup: 0; }")
         self.group_select.setMaxVisibleItems(GROUP_SELECT_MAX_ROWS)
         self.group_select.currentIndexChanged.connect(self._group_changed)
+        self.groups_menu = QMenu(self)
+        self.groups_menu.setToolTipsVisible(True)
+        self.groups_menu.aboutToShow.connect(self._fill_groups_menu)
+        self.groups_button = QToolButton()
+        self.groups_button.setText("Groups")
+        self.groups_button.setToolTip("Your own parameter groups: make one from the marked parameters, and more")
+        self.groups_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.groups_button.setMenu(self.groups_menu)
         self.search_edit = QLineEdit()
         self.search_edit.setClearButtonEnabled(True)
         self.regex_box = QCheckBox("Regex")
@@ -299,11 +330,38 @@ class MainWindow(QMainWindow):
         self.list_view.setUniformItemSizes(True)
         self.list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_view.activated.connect(lambda _index: self.plot_selected())
-        self.list_view.selectionModel().currentChanged.connect(self._current_changed)
+        self.list_view.selectionModel().currentChanged.connect(
+            lambda current, _previous: self._current_changed(self.list_model, current)
+        )
+        # The marked parameters, all of them (also outside the search and group), in marking order.
+        self.marked_model = ParameterListModel(self.catalog, self._marks_changed, self)
+        self.marked_view = ParameterListView(lambda: self.toggle_marks_selected(self.marked_view))
+        self.marked_view.setModel(self.marked_model)
+        self.marked_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.marked_view.customContextMenuRequested.connect(self._show_marked_menu)
+        self.marked_view.setUniformItemSizes(True)
+        self.marked_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.marked_view.activated.connect(lambda _index: self.plot_selected(self.marked_view))
+        self.marked_view.selectionModel().currentChanged.connect(
+            lambda current, _previous: self._current_changed(self.marked_model, current)
+        )
+        self.marked_title = QLabel("")
+        self.marked_title.setStyleSheet("QLabel { font-weight: bold; }")
+        self.fold_button = QToolButton()
+        self.fold_button.setCheckable(True)
+        self.fold_button.setAutoRaise(True)
+        self.fold_button.setArrowType(Qt.ArrowType.DownArrow)
+        self.fold_button.setToolTip("Fold the Marked list to this line, or unfold it")
+        self.fold_button.toggled.connect(self._fold_marked)
+        self.clear_marks_button = QPushButton("Clear")
+        self.clear_marks_button.setToolTip(f"Unmark all (asks first for more than {CLEAR_MARKS_CONFIRM})")
+        self.clear_marks_button.clicked.connect(self.ask_clear_marks)
+        self.add_to_group_button = QPushButton("Add to group…")
+        self.add_to_group_button.setToolTip("Add the marked parameters to one of your groups, or to a new one")
+        self.add_to_group_button.clicked.connect(lambda: self._run("groups", self.add_marked_to_group()))
         self.plot_selected_button = QPushButton("Plot selected")
         self.plot_selected_button.setToolTip("Enter or double-click in the list; Ctrl/Shift-click selects several")
         self.plot_selected_button.clicked.connect(self.plot_selected)
-        self.marked_label = QLabel("")
         self.plot_marked_button = QPushButton("Plot marked")
         self.plot_marked_button.setToolTip(
             "Ctrl+M. Mark parameters with their checkbox, Space or the list's right-click menu; marks stay when\n"
@@ -339,6 +397,7 @@ class MainWindow(QMainWindow):
         top_row = QHBoxLayout()
         top_row.addWidget(self.plugin_button, 0, Qt.AlignmentFlag.AlignLeft)  # its own width, also without groups
         top_row.addWidget(self.group_select, 1)
+        top_row.addWidget(self.groups_button)
 
         search_row = QHBoxLayout()
         search_row.addWidget(self.search_edit, 1)
@@ -348,13 +407,41 @@ class MainWindow(QMainWindow):
         list_layout.setContentsMargins(0, 0, 0, 0)
         list_layout.addLayout(top_row)
         list_layout.addLayout(search_row)
-        list_layout.addWidget(self.list_view, 1)
+        marked_header = QHBoxLayout()
+        marked_header.setContentsMargins(0, 0, 0, 0)
+        marked_header.addWidget(self.fold_button)
+        marked_header.addWidget(self.marked_title, 1)
+        marked_header.addWidget(self.plot_marked_button)
+        marked_header.addWidget(self.add_to_group_button)
+        marked_header.addWidget(self.clear_marks_button)
+        self.marked_header = QWidget()
+        self.marked_header.setLayout(marked_header)
+        self.marked_panel = QWidget()
+        marked_layout = QVBoxLayout(self.marked_panel)
+        marked_layout.setContentsMargins(0, 0, 0, 0)
+        marked_layout.setSpacing(2)
+        marked_layout.addWidget(self.marked_header)
+        marked_layout.addWidget(self.marked_view, 1)
+        # The results with their count, and below them the Marked list: a first mark shortens the results at the
+        # bottom instead of shifting them down (user: shifting was confusing).
+        results_panel = QWidget()
+        results_layout = QVBoxLayout(results_panel)
+        results_layout.setContentsMargins(0, 0, 0, 0)
+        results_layout.addWidget(self.list_view, 1)
         list_row = QHBoxLayout()
         list_row.addWidget(self.match_label, 1)
-        list_row.addWidget(self.marked_label)
-        list_row.addWidget(self.plot_marked_button)
         list_row.addWidget(self.plot_selected_button)
-        list_layout.addLayout(list_row)
+        results_layout.addLayout(list_row)
+        self.lists_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.lists_splitter.setChildrenCollapsible(False)
+        self.lists_splitter.addWidget(results_panel)
+        self.lists_splitter.addWidget(self.marked_panel)
+        self.lists_splitter.setStretchFactor(0, 1)
+        self.lists_splitter.setStretchFactor(1, 0)
+        self.lists_splitter.splitterMoved.connect(self._marked_panel_moved)
+        self._marked_auto_size = True
+        """The Marked list's height follows the number of marks, until the user drags the splitter."""
+        list_layout.addWidget(self.lists_splitter, 1)
         self._show_search_mode()
         self._show_marks()
         left = QSplitter(Qt.Orientation.Vertical)
@@ -385,12 +472,17 @@ class MainWindow(QMainWindow):
         self.y_range_button.setToolTip("Set the Y-axis range (pan and zoom change it again), or fit it to the data")
         self.y_range_button.clicked.connect(self.open_y_range_dialog)
         self._y_range_dialog: YRangeDialog | None = None
+        self.save_button = QPushButton("Save CSV…")
+        self.save_button.setToolTip("Save the plotted data as a CSV file (Ctrl+S)")
+        self.save_button.clicked.connect(self.open_save_dialog)
+        self._save_dialog: SaveDataDialog | None = None
         clear_button = QPushButton("Clear plot")
         clear_button.clicked.connect(self.clear_plot)
         self.help_button = QPushButton("Help")
         self.help_button.setToolTip("Help (F1)")
         self.help_button.clicked.connect(self.show_help)
         self._help_dialog: QDialog | None = None
+        self._mib_dialog: QDialog | None = None
 
         time_row = QHBoxLayout()
         time_row.addWidget(QLabel("Start"))
@@ -402,6 +494,7 @@ class MainWindow(QMainWindow):
         time_row.addStretch(1)
         time_row.addWidget(self.points_box)
         time_row.addWidget(self.y_range_button)
+        time_row.addWidget(self.save_button)
         time_row.addWidget(clear_button)
         time_row.addWidget(self.help_button)
 
@@ -437,6 +530,8 @@ class MainWindow(QMainWindow):
 
 
         self.status_label = QLabel("")
+        self.status_label.setTextFormat(Qt.TextFormat.RichText)
+        self.status_label.linkActivated.connect(lambda _link: self.show_mib_info())  # the MIB part: F9
         self.statusBar().addPermanentWidget(self.status_label)
         self.statusBar().setContentsMargins(WINDOW_MARGIN, 0, WINDOW_MARGIN, 0)
 
@@ -480,6 +575,9 @@ class MainWindow(QMainWindow):
             data_provider=self.profile.data_provider, ctx=ctx
         )
         self.catalog.parameters = parameters
+        await asyncio.to_thread(self.user_groups.load)
+        if self.user_groups.warning:
+            self._message(self.user_groups.warning, "warning")
         await self._apply_catalog()
         # The progress messages above replaced each warning at once: show them again, together.
         warnings, self._startup_warnings = self._startup_warnings, None
@@ -493,8 +591,9 @@ class MainWindow(QMainWindow):
 
         if self.plugin is not None:
             await self._apply_plugin_parameters()
+        self.catalog.set_user_groups(self.user_groups.groups)
         self.catalog.rebuild(self._describe())  # drops marks of parameters that are gone
-        self._show_marks()
+        self._marks_changed()
         self._update_group_select()
         self._update_status()
         await self._search()
@@ -677,6 +776,19 @@ class MainWindow(QMainWindow):
         self._help_dialog = self.show_plugin_markdown("MUST GUI help", help_markdown(self.plugin, self.plugin_commands))
         self._help_dialog.resize(760, 700)
 
+    def show_mib_info(self) -> None:
+        """The MIB info (F9, or the MIB in the status bar): what is loaded, from where, which version, and which
+        source overrides which. In a window of its own; again F9 shows it up to date, in front."""
+
+        markdown = mib_info_markdown(self.profile, self.mib, GUI_MIB_REFRESH_HINT)
+        if self._mib_dialog is not None and self._mib_dialog.isVisible():
+            self._mib_dialog.findChild(QTextBrowser).setMarkdown(markdown)
+            self._mib_dialog.raise_()
+            self._mib_dialog.activateWindow()
+            return
+        self._mib_dialog = self.show_plugin_markdown("MIB info", markdown)
+        self._mib_dialog.resize(760, 600)
+
     def focus_search(self) -> None:
         self.search_edit.setFocus()
         self.search_edit.selectAll()
@@ -759,7 +871,13 @@ class MainWindow(QMainWindow):
         select.blockSignals(True)
         select.clear()
         select.addItem(f"All parameters ({len(self.catalog.all_labels):,})", None)
-        for name, size in sizes:
+        user = [(name, size) for name, size in sizes if self.catalog.is_user_group(name)]
+        plugin = [(name, size) for name, size in sizes if not self.catalog.is_user_group(name)]
+        for name, size in user:
+            select.addItem(f"{USER_GROUP_MARK}{name} ({size:,})", name)
+        if user and plugin:
+            select.insertSeparator(select.count())
+        for name, size in plugin:
             select.addItem(f"{name} ({size:,})", name)
         select.setCurrentIndex(max(0, select.findData(self.catalog.group)) if self.catalog.group else 0)
         select.blockSignals(False)
@@ -770,16 +888,18 @@ class MainWindow(QMainWindow):
         self.catalog.apply_group_filter()
         self._run("search", self._search(), exclusive=True)
 
-    def selected_names(self) -> list[str]:
-        """The MIB names of the selected list entries, in list order."""
+    def selected_names(self, view: QListView | None = None) -> list[str]:
+        """The MIB names of the selected entries of `view` (the parameter list, or the Marked list), in its order."""
 
-        rows = sorted(index.row() for index in self.list_view.selectionModel().selectedRows())
-        names = (self.catalog.name_of(self.list_model.labels[row]) for row in rows)
+        view = view or self.list_view
+        labels = view.model().labels
+        rows = sorted(index.row() for index in view.selectionModel().selectedRows())
+        names = (self.catalog.name_of(labels[row]) for row in rows if row < len(labels))
         return [name for name in names if name]
 
-    def _current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
-        if current.isValid():
-            name = self.catalog.name_of(self.list_model.labels[current.row()])
+    def _current_changed(self, model: ParameterListModel, current: QModelIndex) -> None:
+        if current.isValid() and current.row() < len(model.labels):
+            name = self.catalog.name_of(model.labels[current.row()])
             if name:
                 self.show_parameter_info(name)
 
@@ -934,8 +1054,8 @@ class MainWindow(QMainWindow):
 
     # --- plotting -------------------------------------------------------------------------------------------
 
-    def plot_selected(self) -> None:
-        names = self.selected_names()
+    def plot_selected(self, view: QListView | None = None) -> None:
+        names = self.selected_names(view)
         if names:
             self._run("plot", self.plot_parameters(names))
 
@@ -961,10 +1081,10 @@ class MainWindow(QMainWindow):
             self._marks_changed()
         return changed
 
-    def toggle_marks_selected(self) -> None:
+    def toggle_marks_selected(self, view: QListView | None = None) -> None:
         """Space: mark the selected parameters, or unmark them when all of them are marked."""
 
-        names = self.selected_names()
+        names = self.selected_names(view)
         if names:
             self.set_marks(names, not all(self.catalog.is_marked(name) for name in names))
 
@@ -972,17 +1092,87 @@ class MainWindow(QMainWindow):
         if self.catalog.clear_marks():
             self._marks_changed()
 
+    def ask_clear_marks(self) -> None:
+        """Unmark all; asks first for more than `CLEAR_MARKS_CONFIRM` marks."""
+
+        count = len(self.catalog.marked)
+        if count <= CLEAR_MARKS_CONFIRM:
+            self.clear_marks()
+            return
+
+        async def confirmed() -> None:
+            if await self.ask("Clear marks?", f"Unmark all {count} marked parameters?"):
+                self.clear_marks()
+
+        self._run("clear-marks", confirmed(), exclusive=True)
+
     def _marks_changed(self) -> None:
         self.list_model.marks_changed()
         self._show_marks()
+        # Not now: unticking a checkbox in the Marked list calls this from inside that list's own event handling,
+        # where resetting its model is asking for trouble.
+        QTimer.singleShot(0, self._refresh_marked)
+
+    def _refresh_marked(self) -> None:
+        """Fill the Marked list with the marked parameters, in marking order."""
+
+        labels = [self.catalog.label_of(name) for name in self.catalog.marked]
+        labels = [label for label in labels if label]
+        if labels != self.marked_model.labels:
+            self.marked_model.set_labels(labels)
+        self._size_marked_panel()
 
     def _show_marks(self) -> None:
-        marked = list(self.catalog.marked)
-        self.marked_label.setText(f"{len(marked):,} marked" if marked else "")
-        shown = marked[:MARKED_TOOLTIP_NAMES]
-        more = f"\n… and {len(marked) - len(shown):,} more" if len(marked) > len(shown) else ""
-        self.marked_label.setToolTip("\n".join(shown) + more)
-        self.plot_marked_button.setEnabled(bool(marked))
+        count = len(self.catalog.marked)
+        self.marked_title.setText(f"Marked ({count:,})")
+        self.plot_marked_button.setEnabled(bool(count))
+        self.clear_marks_button.setEnabled(bool(count))
+        if bool(count) != self.marked_panel.isVisibleTo(self):
+            self.marked_panel.setVisible(bool(count))
+            self._size_marked_panel()
+
+    def _fold_marked(self, folded: bool) -> None:
+        self.fold_button.setArrowType(Qt.ArrowType.RightArrow if folded else Qt.ArrowType.DownArrow)
+        self.marked_view.setVisible(not folded)
+        self._size_marked_panel()
+
+    def _marked_panel_moved(self, _position: int, _index: int) -> None:
+        self._marked_auto_size = False  # the user chose a height: keep it
+
+    def _size_marked_panel(self) -> None:
+        """The Marked list as high as its rows (at most `MARKED_ROWS`), or just its header when folded."""
+
+        if not self.marked_panel.isVisibleTo(self):
+            return
+        header = self.marked_header.sizeHint().height()
+        if self.fold_button.isChecked():
+            self.marked_panel.setMaximumHeight(header)
+            wanted = header
+        else:
+            self.marked_panel.setMaximumHeight(16_777_215)  # QWIDGETSIZE_MAX
+            if not self._marked_auto_size:
+                return
+            row = self.marked_view.sizeHintForRow(0) if self.marked_model.labels else self.fontMetrics().height()
+            rows = max(1, min(len(self.marked_model.labels), MARKED_ROWS))
+            wanted = header + 2 + rows * row + 2 * self.marked_view.frameWidth() + 2
+        total = sum(self.lists_splitter.sizes())
+        if total > wanted:
+            self.lists_splitter.setSizes([total - wanted, wanted])
+
+    def _show_marked_menu(self, position) -> None:
+        selected = self.selected_names(self.marked_view)
+        marked = len(self.catalog.marked)
+        menu = QMenu(self)
+        action = menu.addAction(f"Unmark selected ({len(selected):,})", lambda: self.set_marks(selected, False))
+        action.setEnabled(bool(selected))
+        action = menu.addAction(f"Plot selected ({len(selected):,})", lambda: self.plot_selected(self.marked_view))
+        action.setEnabled(bool(selected))
+        menu.addSeparator()
+        menu.addAction("Plot marked\tCtrl+M", self.plot_marked).setEnabled(bool(marked))
+        menu.addAction("Add marked to group…", lambda: self._run("groups", self.add_marked_to_group())) \
+            .setEnabled(bool(marked))
+        menu.addAction(f"Clear all marks ({marked:,})", self.ask_clear_marks).setEnabled(bool(marked))
+        menu.popup(self.marked_view.viewport().mapToGlobal(position))
 
     def _show_list_menu(self, position) -> None:
         selected = self.selected_names()
@@ -998,12 +1188,173 @@ class MainWindow(QMainWindow):
         action.setEnabled(bool(shown))
         action = menu.addAction(f"Unmark all shown ({shown:,})", lambda: self.set_marks(self._shown_names(), False))
         action.setEnabled(bool(shown))
-        action = menu.addAction(f"Clear all marks ({marked:,})", self.clear_marks)
+        action = menu.addAction(f"Clear all marks ({marked:,})", self.ask_clear_marks)
         action.setEnabled(bool(marked))
         menu.addSeparator()
         action = menu.addAction("Plot marked\tCtrl+M", self.plot_marked)
         action.setEnabled(bool(marked))
+        group = self.catalog.group
+        if self.catalog.is_user_group(group):
+            menu.addSeparator()
+            action = menu.addAction(f"Remove selected from '{group}' ({len(selected):,})",
+                                    self.remove_selected_from_group)
+            action.setEnabled(bool(selected))
         menu.popup(self.list_view.viewport().mapToGlobal(position))
+
+    # --- the user's groups (user_groups) ----------------------------------------------------------------------
+
+    def _fill_groups_menu(self) -> None:
+        menu = self.groups_menu
+        menu.clear()
+        marked = len(self.catalog.marked)
+        menu.addAction("Mark by name…", lambda: self._run("groups", self.ask_mark_by_names())).setToolTip(
+            "Mark parameters by their MIB names or mnemonics: paste a list"
+        )
+        action = menu.addAction(f"Add marked to group… ({marked:,})",
+                                lambda: self._run("groups", self.add_marked_to_group()))
+        action.setEnabled(bool(marked))
+        menu.addSeparator()
+        group = self.catalog.group
+        if self.catalog.is_user_group(group):
+            selected = len(self.selected_names())
+            action = menu.addAction(f"Remove selected from '{group}' ({selected:,})", self.remove_selected_from_group)
+            action.setEnabled(bool(selected))
+            menu.addAction(f"Rename '{group}'…", lambda: self._run("groups", self.rename_group()))
+            menu.addAction(f"Delete '{group}'…", lambda: self._run("groups", self.delete_group()))
+        else:
+            action = menu.addAction("Select one of your groups (★) to change it")
+            action.setEnabled(False)
+
+    async def ask_text(self, title: str, label: str, text: str = "", items: list[str] | None = None,
+                       multiline: bool = False) -> str | None:
+        """Ask for a text (`items`: an editable choice of these); `None` when cancelled. Not `exec()`: see `ask()`."""
+
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.setLabelText(label)
+        if items is not None:
+            dialog.setComboBoxItems(items)
+            dialog.setComboBoxEditable(True)
+        if multiline:
+            dialog.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+            dialog.resize(500, 400)
+        dialog.setTextValue(text)
+        answer: asyncio.Future[str | None] = asyncio.get_event_loop().create_future()
+
+        def finished(result: int) -> None:
+            if not answer.done():
+                answer.set_result(dialog.textValue() if result == QDialog.DialogCode.Accepted else None)
+
+        dialog.finished.connect(finished)
+        self._input_dialog = dialog  # for the tests
+        dialog.open()
+        try:
+            return await answer
+        finally:
+            dialog.deleteLater()
+
+    async def ask_mark_by_names(self) -> None:
+        text = await self.ask_text(
+            "Mark by name",
+            "MIB names (CNAA0970) or mnemonics (NC01_PRT1), one per line or separated by spaces or commas:",
+            multiline=True,
+        )
+        if text is not None:
+            self.mark_by_names(text)
+
+    def mark_by_names(self, text: str) -> Summary:
+        """Mark the parameters named in `text` (see `ParameterCatalog.resolve_names()`); the summary says what
+        wasn't found and which mnemonics gave several parameters."""
+
+        resolved = self.catalog.resolve_names(text)
+        added = self.set_marks(resolved.names, True)
+        parts = [f"Marked {added:,} parameter(s) ({len(resolved.names):,} found, {len(self.catalog.marked):,} "
+                 "marked in all)."]
+        if resolved.unknown:
+            parts.append("Not found: " + ", ".join(resolved.unknown) + ".")
+        if resolved.ambiguous:
+            parts.append("Several parameters for: " + "; ".join(
+                f"{word} ({', '.join(names)})" for word, names in resolved.ambiguous.items()) + ".")
+        summary = Summary(" ".join(parts), "warning" if resolved.unknown or not resolved.names else "information")
+        self._message(summary.message, summary.severity)
+        return summary
+
+    async def add_marked_to_group(self, name: str | None = None) -> None:
+        """Add the marked parameters to group `name` (asked when `None`), creating it when it is new."""
+
+        marked = list(self.catalog.marked)
+        if not marked:
+            self._message("No parameters are marked: mark them first (checkbox, Space, or Groups → Mark by name).")
+            return
+        if name is None:
+            mine = list(self.user_groups.groups)
+            current = self.catalog.group if self.catalog.is_user_group(self.catalog.group) else ""
+            items = [current] + [group for group in mine if group != current] if current else [""] + mine
+            name = await self.ask_text(
+                "Add to group", f"Add the {len(marked):,} marked parameter(s) to the group (pick one, or type a new "
+                "name):", items=items)
+            if name is None:
+                return
+        try:
+            group, added = self.user_groups.add(name, marked, reserved=self.catalog.plugin_groups)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self._user_groups_changed()
+        size = len(self.user_groups.groups[group])
+        self._message(f"Added {added:,} parameter(s) to your group '{group}' ({size:,} in it). The marks stay.")
+
+    def remove_selected_from_group(self) -> None:
+        group, names = self.catalog.group, self.selected_names()
+        if not self.catalog.is_user_group(group) or not names:
+            return
+        try:
+            removed = self.user_groups.remove(group, names)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self._user_groups_changed()
+        self._message(f"Removed {removed:,} parameter(s) from your group '{group}'.")
+
+    async def rename_group(self) -> None:
+        group = self.catalog.group
+        if not self.catalog.is_user_group(group):
+            return
+        new_name = await self.ask_text("Rename group", f"New name for your group '{group}':", text=group)
+        if new_name is None or new_name.strip() == group:
+            return
+        try:
+            new_name = self.user_groups.rename(group, new_name, reserved=self.catalog.plugin_groups)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self.catalog.group = new_name
+        self._user_groups_changed()
+        self._message(f"Renamed your group '{group}' to '{new_name}'.")
+
+    async def delete_group(self) -> None:
+        group = self.catalog.group
+        if not self.catalog.is_user_group(group):
+            return
+        size = len(self.user_groups.groups.get(group, []))
+        if not await self.ask("Delete group?", f"Delete your group '{group}' ({size:,} parameters)? The parameters "
+                              "stay, only the group goes."):
+            return
+        try:
+            self.user_groups.delete(group)
+        except ValueError as exc:
+            self._message(str(exc), "warning")
+            return
+        self._user_groups_changed()
+        self._message(f"Deleted your group '{group}'.")
+
+    def _user_groups_changed(self) -> None:
+        """Show the user's groups as `user_groups` has them now (a deleted selected group: back to all)."""
+
+        self.catalog.set_user_groups(self.user_groups.groups)
+        self.catalog.apply_group_filter()
+        self._update_group_select()
+        self._run("search", self._search(), exclusive=True)
 
     async def plot_parameters(self, names: list[str]) -> Summary | None:
         """Fetch the parameters of `names` not plotted yet, at the same time, and add them to the plot."""
@@ -1069,6 +1420,68 @@ class MainWindow(QMainWindow):
         self.plot_model.clear()
         self.plot_canvas.draw_model()
         self._render_info()
+
+    # --- saving as CSV --------------------------------------------------------------------------------------------
+
+    def open_save_dialog(self) -> None:
+        """Ask where to save the plotted data, and whether to fetch each parameter's full data range for it."""
+
+        names = self.plot_model.names()
+        if not names:
+            self._message("Nothing is plotted: there is no data to save.")
+            return
+        if self._save_dialog is not None and self._save_dialog.isVisible():
+            self._save_dialog.raise_()
+            return
+        default_path = str((self.save_directory or Path.cwd()) / default_file_name(names, self.time_range))
+        samples = export_data(self.plot_model.series).count
+        can_fetch = not self.offline and self.fetcher.ctx.authenticated
+        dialog = SaveDataDialog(default_path, samples, len(names), can_fetch,
+                                lambda path, full: self._run("save", self.save_csv(path, full), exclusive=True), self)
+
+        def finished(_result: int) -> None:
+            if self._save_dialog is dialog:
+                self._save_dialog = None
+            dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        self._save_dialog = dialog
+        dialog.open()
+
+    async def save_csv(self, path: str, full_range: bool = False) -> Summary | None:
+        """Save the plotted parameters' samples to `path` (see `csv_export`): those fetched for the plot, or with
+        `full_range` each parameter's whole data range, fetched from MUST again."""
+
+        target = Path(path).expanduser()
+        if target.is_dir():
+            self._message(f"{target} is a directory: enter a file name.", "warning")
+            return None
+        if target.exists() and not await self.ask("Overwrite?", f"{target} exists. Overwrite it?"):
+            return None
+        names = self.plot_model.names()
+        left_out: dict[str, str] = {}
+        incomplete: list[str] = []
+        if full_range:
+            with self.fetcher.stoppable(f"Fetching the full data range of {len(names)} parameter(s)…") as (
+                stop, set_progress
+            ):
+                fetched = await fetch_full_ranges(self.fetcher, names, stop, set_progress)
+            data, left_out, incomplete = fetched.data, fetched.left_out, fetched.incomplete
+        else:
+            data = export_data(self.plot_model.series)
+        if not data.count:
+            self._message("No samples to save" + (f" ({'; '.join(f'{n}: {w}' for n, w in left_out.items())})."
+                                                   if left_out else "."), "warning")
+            return None
+        try:
+            rows = await asyncio.to_thread(write_csv, target, data)
+        except OSError as exc:
+            self._message(f"Saving {target} failed: {exc}", "warning")
+            return None
+        self.save_directory = target.resolve().parent  # proposed next time, in this session
+        summary = save_summary(target, rows, len(data.samples), left_out, incomplete)
+        self._message(summary.message, summary.severity)
+        return summary
 
     # --- Y range -------------------------------------------------------------------------------------------
 
@@ -1152,10 +1565,12 @@ class MainWindow(QMainWindow):
         connection = "offline" if self.offline else ("online" if self.fetcher.ctx.authenticated else "…")
         count = len(self.catalog.all_labels)
         plugin = f" · plugin: {self.plugin.name}" if self.plugin is not None else ""
+        mib = html.escape(format_mib_status(self.mib))
         self.status_label.setText(
-            f"{self.profile.name} ({self.profile.data_provider}) · {connection} · {count:,} parameters · "
-            f"{format_mib_status(self.mib)}{plugin}"
+            html.escape(f"{self.profile.name} ({self.profile.data_provider}) · {connection} · {count:,} parameters · ")
+            + f'<a href="mib">{mib}</a>' + html.escape(plugin)
         )
+        self.status_label.setToolTip("Click the MIB part (or press F9) for the MIB's sources and versions")
 
     # --- tasks ------------------------------------------------------------------------------------------------
 

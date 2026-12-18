@@ -9,7 +9,9 @@ thread; the read-only methods (`match_names()`, ...) can run on a worker thread 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 
 from must_tui.search import SearchFields, match_options
 from must_tui.series import DerivedParameter, derived_parameter_info
@@ -18,6 +20,18 @@ Describe = Callable[[str, dict, dict], object]
 """A plugin's `parameter_description(mib_name, metadata, mib_info)`: a non-empty str replaces must-tui's choice."""
 
 NO_DESCRIPTION = "no description"
+
+
+@dataclass
+class ResolvedNames:
+    """What `ParameterCatalog.resolve_names()` made of a list of names."""
+
+    names: list[str] = field(default_factory=list)
+    """The MIB names found, in the order given, without repeats."""
+    unknown: list[str] = field(default_factory=list)
+    """The names given that are no parameter, MIB name or mnemonic."""
+    ambiguous: dict[str, list[str]] = field(default_factory=dict)
+    """A mnemonic given → the MIB names it matched, when more than one (all of them are in `names`)."""
 
 
 class ParameterCatalog:
@@ -29,6 +43,8 @@ class ParameterCatalog:
         self.derived: dict[str, DerivedParameter] = {}
         """The plugin's derived parameters by name (never in `parameters`: that one is MUST's)."""
         self.label_to_name: dict[str, str] = {}
+        self.name_to_label: dict[str, str] = {}
+        """The reverse of `label_to_name` (see `label_of()`)."""
         """Parameter label (`"NAME [description]"`) → MIB name, for MUST's and the derived parameters."""
         self.descriptions: dict[str, str] = {}
         """MIB name → the description in its label (separately searchable, see `SearchFields`)."""
@@ -36,8 +52,10 @@ class ParameterCatalog:
         """Every parameter's label, sorted; `labels` is the part of it in the selected `group`."""
         self.all_search_fields: list[SearchFields] = []
         """`SearchFields` for `all_labels`, in the same order."""
-        self.groups: dict[str, frozenset[str]] = {}
+        self.plugin_groups: dict[str, frozenset[str]] = {}
         """Group name → MIB names, from the plugin's `parameter_groups` hook (in its order); empty without groups."""
+        self.user_groups: dict[str, frozenset[str]] = {}
+        """The user's own groups (see `user_groups`), in the file's order."""
         self.group: str | None = None
         """The selected group; `None` = all parameters."""
         self.labels: list[str] = []
@@ -91,7 +109,8 @@ class ParameterCatalog:
             self.label_to_name[f"{name} [{description}]"] = name
 
         self.all_labels = sorted(self.label_to_name.keys())
-        known = set(self.label_to_name.values())
+        self.name_to_label = {name: label for label, name in self.label_to_name.items()}
+        known = set(self.name_to_label)
         self.marked = {name: None for name in self.marked if name in known}
         self.all_search_fields = [self.search_fields_for(label) for label in self.all_labels]
         self.apply_group_filter()
@@ -106,6 +125,34 @@ class ParameterCatalog:
         return label, mib_name, description, description_2
 
     # --- groups -----------------------------------------------------------------------------------------------
+
+    @property
+    def groups(self) -> dict[str, frozenset[str]]:
+        """Every group: the user's first, then the plugin's. A user group wins over a plugin group of that name."""
+
+        return {**self.user_groups, **{k: v for k, v in self.plugin_groups.items() if k not in self.user_groups}}
+
+    @groups.setter
+    def groups(self, groups: dict[str, frozenset[str]]) -> None:
+        """Set the plugin's groups (as before there were user groups)."""
+
+        self.plugin_groups = groups
+
+    def is_user_group(self, name: str | None) -> bool:
+        return name is not None and name in self.user_groups
+
+    def set_user_groups(self, groups: dict[str, Iterable[str]]) -> str | None:
+        """Use the user's `groups`; like `set_groups()`, returns the selected group's name when it is gone. Call
+        `apply_group_filter()` afterwards."""
+
+        self.user_groups = {name: frozenset(members) for name, members in groups.items()}
+        return self._keep_selected_group()
+
+    def _keep_selected_group(self) -> str | None:
+        if self.group is not None and self.group not in self.groups:
+            gone, self.group = self.group, None
+            return gone
+        return None
 
     def apply_group_filter(self) -> None:
         """Set `labels`/`search_fields` to the selected group's part of all parameters."""
@@ -126,11 +173,8 @@ class ParameterCatalog:
         no longer does (the selection then goes back to all parameters), else `None`. Call `apply_group_filter()`
         afterwards."""
 
-        self.groups = groups
-        if self.group is not None and self.group not in groups:
-            gone, self.group = self.group, None
-            return gone
-        return None
+        self.plugin_groups = groups
+        return self._keep_selected_group()
 
     def group_sizes(self) -> list[tuple[str, int]]:
         """Each group with its number of known parameters (MUST's and derived), in the groups' order."""
@@ -140,10 +184,42 @@ class ParameterCatalog:
 
     # --- looking up -------------------------------------------------------------------------------------------
 
+    def resolve_names(self, text: str) -> ResolvedNames:
+        """The parameters named in `text` (separated by white space, commas or semicolons): MIB names, or mnemonics
+        (the MIB's description, PCF_DESCR, or the description in the list), case-insensitive, exact. A mnemonic
+        of several parameters gives all of them."""
+
+        by_name = {name.casefold(): name for name in self.name_to_label}
+        by_mnemonic: dict[str, list[str]] = {}
+        for name in self.name_to_label:
+            mnemonics = {str(self.mib.get(name, {}).get("description", "")).strip(), self.descriptions.get(name, "")}
+            for mnemonic in mnemonics - {"", NO_DESCRIPTION}:
+                by_mnemonic.setdefault(mnemonic.casefold(), []).append(name)
+        result = ResolvedNames()
+        found: dict[str, None] = {}
+        for word in dict.fromkeys(part for part in re.split(r"[\s,;]+", text) if part):
+            key = word.casefold()
+            if key in by_name:
+                found[by_name[key]] = None
+            elif key in by_mnemonic:
+                names = sorted(by_mnemonic[key])
+                found.update(dict.fromkeys(names))
+                if len(names) > 1:
+                    result.ambiguous[word] = names
+            else:
+                result.unknown.append(word)
+        result.names = list(found)
+        return result
+
     def name_of(self, label: str) -> str | None:
         """The MIB name of a parameter label; `None` for anything else."""
 
         return self.label_to_name.get(label)
+
+    def label_of(self, name: str) -> str | None:
+        """The list label of a parameter (e.g. for the marked ones); `None` for an unknown name."""
+
+        return self.name_to_label.get(name)
 
     def names(self) -> set[str]:
         """Every known parameter name: MUST's and the derived ones."""

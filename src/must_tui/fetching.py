@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 
 from egse.log import logger
 
@@ -60,12 +60,13 @@ class Fetcher:
     async def fetch_many(
         self,
         names: list[str],
-        time_range: TimeRange,
+        time_range: TimeRange | Mapping[str, TimeRange],
         stop: asyncio.Event,
         set_progress: Callable[[str], None],
         verb: str,
     ) -> dict[str, FetchResult]:
-        """Fetch several parameters at the same time (MUST requests limited by `slots`), all for `time_range`.
+        """Fetch several parameters at the same time (MUST requests limited by `slots`), all for `time_range`, or
+        each for its own (a mapping name → range, e.g. each parameter's whole data range).
 
         A parameter whose fetch raises gets a `FetchResult` with `error` set; the others go on. Cancelling the
         caller cancels every fetch. Progress is one line for all, e.g. "Loading 4 parameters: 1/4 done · A: 5,000
@@ -93,7 +94,8 @@ class Fetcher:
                 render()
 
             try:
-                return await self.fetch_parameter_data(name, time_range, stop, on_progress)
+                name_range = time_range if isinstance(time_range, TimeRange) else time_range[name]
+                return await self.fetch_parameter_data(name, name_range, stop, on_progress)
             except Exception as exc:  # one parameter failing doesn't stop the others
                 logger.error(f"Fetching {name} failed: {exc!r}")
                 return FetchResult(error=f"Fetching {name} failed: {exc}")
